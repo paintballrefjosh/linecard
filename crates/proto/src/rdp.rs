@@ -1217,6 +1217,29 @@ mod tests {
     }
 
     #[test]
+    fn a_session_remembers_which_buttons_are_held() {
+        let (cmds, mut sent) = unbounded_channel();
+        let (replies, _) = unbounded_channel();
+        let mut session = RdpSession {
+            cmds,
+            replies,
+            buttons: 0,
+        };
+        // Back goes down, stays down over a move, and comes up.
+        for (buttons, expected) in [
+            (gfx::BACK, vec![(true, 0x8001)]),
+            (gfx::BACK, vec![]),
+            (0, vec![(true, 0x0001)]),
+        ] {
+            session.pointer(1, 2, buttons).unwrap();
+            let Ok(Cmd::Input(events)) = sent.try_recv() else {
+                panic!("expected input")
+            };
+            assert_eq!(presses(&events), expected);
+        }
+    }
+
+    #[test]
     fn server_pointers_become_cursors() {
         use ironrdp_graphics::pointer::DecodedPointer;
         let ptr = |w: u16, h: u16, hot_x: u16, len: usize| DecodedPointer {
