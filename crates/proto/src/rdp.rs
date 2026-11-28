@@ -29,8 +29,9 @@ use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_pdu::geometry::InclusiveRectangle;
 use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp_pdu::input::mouse::PointerFlags;
-use ironrdp_pdu::input::MousePdu;
-use ironrdp_pdu::rdp::capability_sets::{client_codecs_capabilities, MajorPlatformType};
+use ironrdp_pdu::input::mouse_x::PointerXFlags;
+use ironrdp_pdu::input::{MousePdu, MouseXPdu};
+use ironrdp_pdu::rdp::capability_sets::{client_codecs_capabilities, InputFlags, MajorPlatformType};
 use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 use ironrdp_rdpsnd::client::{Rdpsnd, RdpsndClientHandler, RdpsndDvc};
 use ironrdp_rdpsnd::pdu::{AudioFormat, PitchPdu, VolumePdu, WaveFormat};
@@ -42,7 +43,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::gfx::{scancode, Buttons, CursorShape, GfxEvent, GfxSession, GfxSink, MAX_CURSOR};
+use crate::gfx::{self, scancode, Buttons, CursorShape, GfxEvent, GfxSession, GfxSink, MAX_CURSOR};
 use crate::ssh::{JumpChain, SharedReplies};
 use crate::{
     AuthPrompt, Credentials, HostKeyDecision, HostKeyPrompt, HostKeyStatus, PromptField, PromptReply, SshOptions,
@@ -148,6 +149,44 @@ fn mouse(flags: PointerFlags, x: u16, y: u16, wheel: i16) -> FastPathInputEvent 
     })
 }
 
+/// The events for a pointer at (x, y), with the buttons held going from
+/// `was` to `now`: a move, then each press and release.
+fn pointer_events(was: Buttons, now: Buttons, x: u16, y: u16) -> Vec<FastPathInputEvent> {
+    let mut events = vec![mouse(PointerFlags::MOVE, x, y, 0)];
+    let changed = |bit: u8| ((was ^ now) & bit != 0).then_some(now & bit != 0);
+    for (bit, flag) in [
+        (gfx::LEFT, PointerFlags::LEFT_BUTTON),
+        (gfx::MIDDLE, PointerFlags::MIDDLE_BUTTON_OR_WHEEL),
+        (gfx::RIGHT, PointerFlags::RIGHT_BUTTON),
+    ] {
+        if let Some(down) = changed(bit) {
+            events.push(mouse(if down { flag | PointerFlags::DOWN } else { flag }, x, y, 0));
+        }
+    }
+    // The side buttons are "extended mouse events", an event type of their own.
+    for (bit, flag) in [
+        (gfx::BACK, PointerXFlags::BUTTON1),
+        (gfx::FORWARD, PointerXFlags::BUTTON2),
+    ] {
+        if let Some(down) = changed(bit) {
+            events.push(FastPathInputEvent::MouseEventEx(MouseXPdu {
+                flags: if down { flag | PointerXFlags::DOWN } else { flag },
+                x_position: x,
+                y_position: y,
+            }));
+        }
+    }
+    events
+}
+
+/// Leave out input the server didn't say it takes: extended mouse events
+/// need `INPUT_FLAG_MOUSEX` ([MS-RDPBCGR] 2.2.7.1.6).
+fn drop_unsupported(events: &mut Vec<FastPathInputEvent>, server: InputFlags) {
+    if !server.contains(InputFlags::MOUSEX) {
+        events.retain(|e| !matches!(e, FastPathInputEvent::MouseEventEx(_)));
+    }
+}
+
 fn unicode(c: char, down: bool) -> Vec<FastPathInputEvent> {
     let flags = if down {
         KeyboardFlags::empty()
@@ -163,17 +202,7 @@ fn unicode(c: char, down: bool) -> Vec<FastPathInputEvent> {
 
 impl GfxSession for RdpSession {
     fn pointer(&mut self, x: u16, y: u16, buttons: Buttons) -> io::Result<()> {
-        let mut events = vec![mouse(PointerFlags::MOVE, x, y, 0)];
-        for (bit, flag) in [
-            (1, PointerFlags::LEFT_BUTTON),
-            (2, PointerFlags::MIDDLE_BUTTON_OR_WHEEL),
-            (4, PointerFlags::RIGHT_BUTTON),
-        ] {
-            let (was, now) = (self.buttons & bit != 0, buttons & bit != 0);
-            if was != now {
-                events.push(mouse(if now { flag | PointerFlags::DOWN } else { flag }, x, y, 0));
-            }
-        }
+        let events = pointer_events(self.buttons, buttons, x, y);
         self.buttons = buttons;
         self.send(Cmd::Input(events))
     }
@@ -988,6 +1017,7 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
     let size = result.desktop_size;
     let mut image = DecodedImage::new(PixelFormat::RgbA32, size.width, size.height);
     let activation_factory = result.activation_factory;
+    let mut input_flags = result.input_flags;
     let mut stage = ActiveStageBuilder {
         static_channels: result.static_channels,
         user_channel_id: result.user_channel_id,
@@ -1014,7 +1044,10 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
                 stage.process(&mut image, action, &payload, None).map_err(err)?
             }
             cmd = ui.cmds.recv() => match cmd {
-                Some(Cmd::Input(events)) => stage.process_fastpath_input(&mut image, &events).map_err(err)?,
+                Some(Cmd::Input(mut events)) => {
+                    drop_unsupported(&mut events, input_flags);
+                    stage.process_fastpath_input(&mut image, &events).map_err(err)?
+                }
                 Some(Cmd::Resize(w, h)) => {
                     let (w, h) = MonitorLayoutEntry::adjust_display_size(u32::from(w), u32::from(h));
                     match stage.encode_resize(w, h, None, None) {
@@ -1081,9 +1114,11 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
                             share_id,
                             enable_server_pointer,
                             pointer_software_rendering,
+                            input_flags: server_input,
                             ..
                         } = activation.connection_activation_state()
                         {
+                            input_flags = server_input;
                             image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
                             stage.set_fastpath_processor(
                                 fast_path::ProcessorBuilder {
@@ -1120,6 +1155,66 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (extended, flags) of each button event, skipping the move.
+    fn presses(events: &[FastPathInputEvent]) -> Vec<(bool, u16)> {
+        assert!(
+            matches!(&events[0], FastPathInputEvent::MouseEvent(m) if m.flags == PointerFlags::MOVE),
+            "a move comes first"
+        );
+        events[1..]
+            .iter()
+            .map(|e| match e {
+                FastPathInputEvent::MouseEvent(m) => (false, m.flags.bits()),
+                FastPathInputEvent::MouseEventEx(m) => (true, m.flags.bits()),
+                other => panic!("not a mouse event: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn mouse_buttons_press_and_release() {
+        // The values on the wire ([MS-RDPBCGR] 2.2.8.1.1.3.1.1.3 and .4).
+        for (bit, extended, flag) in [
+            (gfx::LEFT, false, 0x1000),
+            (gfx::MIDDLE, false, 0x4000),
+            (gfx::RIGHT, false, 0x2000),
+            (gfx::BACK, true, 0x0001),
+            (gfx::FORWARD, true, 0x0002),
+        ] {
+            let down = pointer_events(0, bit, 3, 4);
+            assert_eq!(presses(&down), [(extended, flag | 0x8000)], "press {bit}");
+            assert_eq!(
+                presses(&pointer_events(bit, 0, 3, 4)),
+                [(extended, flag)],
+                "release {bit}"
+            );
+            assert_eq!(presses(&pointer_events(bit, bit, 3, 4)), [], "held {bit}");
+        }
+        assert_eq!(
+            pointer_events(0, gfx::BACK, 3, 4)[1],
+            FastPathInputEvent::MouseEventEx(MouseXPdu {
+                flags: PointerXFlags::DOWN | PointerXFlags::BUTTON1,
+                x_position: 3,
+                y_position: 4,
+            })
+        );
+        // A side button pressed while the left one is let go.
+        assert_eq!(
+            presses(&pointer_events(gfx::LEFT, gfx::FORWARD, 0, 0)),
+            [(false, 0x1000), (true, 0x8002)]
+        );
+    }
+
+    #[test]
+    fn side_buttons_only_go_to_servers_that_take_them() {
+        let all = pointer_events(0, gfx::LEFT | gfx::BACK, 0, 0);
+        let mut events = all.clone();
+        drop_unsupported(&mut events, InputFlags::SCANCODES | InputFlags::MOUSEX);
+        assert_eq!(events, all);
+        drop_unsupported(&mut events, InputFlags::SCANCODES);
+        assert_eq!(presses(&events), [(false, 0x9000)]);
+    }
 
     #[test]
     fn server_pointers_become_cursors() {

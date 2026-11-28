@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type WheelEvent,
+} from "react";
 import { RotateCw, Volume2, VolumeX } from "lucide-react";
 import { getBackend, type GfxHandle } from "../api";
 import { PcmPlayer } from "../audio";
+import { buttonsOf, isSideButton } from "../pointer";
 import { reconnect } from "../reconnect";
 import type { AuthEvent, ConnectionNode, GfxEvent, HostKeyEvent, PromptReply } from "../types";
 import { KindIcon, kindLabel } from "./icons";
@@ -14,9 +23,6 @@ interface Props {
   panelId?: string;
   onStatus(status: SessionStatus): void;
 }
-
-/** Browser buttons (left 1, right 2, middle 4) → ours (left 1, middle 2, right 4). */
-const buttonsOf = (b: number) => (b & 1) | ((b & 4) >> 1) | ((b & 2) << 1);
 
 /** A VNC or RDP session: the remote screen on a canvas, scaled to fit the
  *  tab, with mouse and keyboard going back to it. */
@@ -42,6 +48,7 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
     let handle: GfxHandle | null = null;
     setEnded(undefined);
     setScreen(null);
+    last.current = { x: 0, y: 0, b: 0 }; // a new session holds no buttons
     statusRef.current("connecting");
     const el = box.current;
     const width = Math.max(640, Math.round(el?.clientWidth ?? 1024));
@@ -164,10 +171,15 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
     };
   };
   const pending = useRef<{ x: number; y: number; b: number } | null>(null);
+  /** The pointer as last seen: where it is and the buttons held. */
+  const last = useRef({ x: 0, y: 0, b: 0 });
   const pointer = (e: PointerEvent) => {
     const { x, y } = at(e);
     const b = buttonsOf(e.buttons);
-    if (e.type === "pointermove") {
+    // A button pressed or let go while another is held arrives as a move.
+    const moveOnly = e.type === "pointermove" && b === last.current.b;
+    last.current = { x, y, b };
+    if (moveOnly) {
       // One move per frame is plenty.
       const first = pending.current === null;
       pending.current = { x, y, b };
@@ -186,6 +198,19 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
       canvas.current?.setPointerCapture(e.pointerId);
     }
     e.preventDefault();
+  };
+  /** Let go of any held buttons: their release may never reach us once focus
+   *  or the pointer capture is gone. */
+  const release = () => {
+    const { x, y, b } = last.current;
+    if (!b) return;
+    last.current = { x, y, b: 0 };
+    pending.current = null;
+    session.current?.pointer(x, y, 0);
+  };
+  /** Keep the side buttons from also moving the webview through its history. */
+  const keepSideButton = (e: MouseEvent) => {
+    if (isSideButton(e.button)) e.preventDefault();
   };
   const wheel = (e: WheelEvent) => {
     const { x, y } = at(e);
@@ -234,6 +259,12 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
         onPointerDown={pointer}
         onPointerUp={pointer}
         onPointerMove={pointer}
+        onPointerCancel={release}
+        onLostPointerCapture={release}
+        onBlur={release}
+        onMouseDown={keepSideButton}
+        onMouseUp={keepSideButton}
+        onAuxClick={keepSideButton}
         onWheel={wheel}
         onFocus={shareClipboard}
         onKeyDown={(e) => key(e, true)}

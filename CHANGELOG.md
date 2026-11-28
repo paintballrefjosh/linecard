@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed: the mouse's back and forward buttons did nothing in a remote session.** The side buttons now reach an RDP computer. In VNC, back reaches the server, and forward does too if the server supports extended mouse buttons.
+- **Fixed: a mouse button could stay held down on the remote computer.** Buttons are now released when the remote screen loses focus, and a quick click made while another button is held is no longer missed.
+
 ## v0.5.3 — tab color fixes and a No color choice; security updates
 
 - **Fixed: open tabs kept their old color.** Changing a connection's or folder's tab color now recolors its open tabs, including ones that take the color from a folder.

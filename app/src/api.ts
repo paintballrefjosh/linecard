@@ -81,7 +81,7 @@ export interface SftpHandle {
   close(): void;
 }
 
-/** A VNC or RDP session. Buttons: left 1, middle 2, right 4. */
+/** A VNC or RDP session. Buttons: left 1, middle 2, right 4, back 8, forward 16. */
 export interface GfxHandle {
   pointer(x: number, y: number, buttons: number): void;
   wheel(x: number, y: number, dx: number, dy: number): void;
