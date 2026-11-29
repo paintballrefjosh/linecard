@@ -4,6 +4,7 @@
 
 - **Ignore case in one keyword rule.** A regular expression that starts with `(?i)` ignores case, even in a profile with Match case ticked. Before, it was skipped as invalid.
 - **Fixed: keywords sometimes weren't colored.** A match that ran into text already colored by a rule higher in the list was dropped whole, so a rule like `not.*` could miss `notconnect`. Now only the shared text keeps the higher rule's color.
+- **Fixed: a Windows update could fail with "Failed to kill Linecard".** If Linecard was slow to exit for an update, for example because it crashed on the way out, the installer gave up. It now waits up to 30 seconds for Linecard to finish closing.
 
 ## v0.5.3 — tab color fixes and a No color choice; security updates
 
