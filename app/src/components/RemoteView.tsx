@@ -67,7 +67,6 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
           setPrompt(null);
           resize(e.width, e.height);
           statusRef.current("connected");
-          canvas.current?.focus();
           break;
         case "resized":
           resize(e.width, e.height);
@@ -193,6 +192,7 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
     session.current?.wheel(x, y, notch(e.deltaX), notch(e.deltaY));
   };
   const key = (e: KeyboardEvent, down: boolean) => {
+    if (!screen) return; // still connecting: nothing to type into yet
     // Ctrl+Shift+V pastes the clipboard as typing.
     if (down && e.ctrlKey && e.shiftKey && e.code === "KeyV") {
       e.preventDefault();
@@ -208,7 +208,7 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
   /** VNC: when the screen gets focus, offer the local clipboard if it changed,
    *  so a plain Ctrl+V on the remote side pastes it. */
   const shareClipboard = () => {
-    if (conn.kind !== "vnc" && conn.kind !== "rdp") return;
+    if (!screen || (conn.kind !== "vnc" && conn.kind !== "rdp")) return;
     void getBackend()
       .then((b) => b.clipboardRead())
       .then((t) => {
@@ -217,6 +217,12 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
         session.current?.clipboard(t);
       });
   };
+
+  // A screen that had focus while connecting gets no focus event once it's up.
+  const shown = screen !== null;
+  useEffect(() => {
+    if (shown && document.activeElement === canvas.current) shareClipboard();
+  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reply = (r: PromptReply) => {
     setPrompt(null);
@@ -230,7 +236,15 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
         ref={canvas}
         className="remote-screen"
         tabIndex={0}
-        style={screen ? { aspectRatio: `${screen.w} / ${screen.h}` } : { display: "none" }}
+        // While connecting it is invisible but can still take focus, so a new
+        // tab has the keyboard from the start.
+        style={
+          screen
+            ? { aspectRatio: `${screen.w} / ${screen.h}` }
+            : ended === undefined
+              ? { position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }
+              : { display: "none" }
+        }
         onPointerDown={pointer}
         onPointerUp={pointer}
         onPointerMove={pointer}
