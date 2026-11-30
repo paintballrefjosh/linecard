@@ -85,8 +85,16 @@ pub(crate) fn prompts_only(emit: Arc<dyn Fn(GfxEvent) + Send + Sync>) -> crate::
 
 pub type GfxSink = Box<dyn FnMut(GfxEvent) + Send>;
 
-/// Mouse buttons held, as a bit mask (left 1, middle 2, right 4).
+/// Mouse buttons held, as a bit mask of [`LEFT`], [`MIDDLE`], [`RIGHT`],
+/// [`BACK`] and [`FORWARD`].
 pub type Buttons = u8;
+
+pub const LEFT: Buttons = 1;
+pub const MIDDLE: Buttons = 2;
+pub const RIGHT: Buttons = 4;
+/// The side buttons, often called mouse buttons 4 and 5.
+pub const BACK: Buttons = 8;
+pub const FORWARD: Buttons = 16;
 
 pub trait GfxSession: Send {
     fn pointer(&mut self, x: u16, y: u16, buttons: Buttons) -> io::Result<()>;

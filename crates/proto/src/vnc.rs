@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::gfx::{keysym, Buttons, CursorShape, GfxEvent, GfxSession, GfxSink, MAX_CURSOR};
+use crate::gfx::{self, keysym, Buttons, CursorShape, GfxEvent, GfxSession, GfxSink, MAX_CURSOR};
 use crate::rdp::{fingerprint, lookup, remember_cert, Known};
 use crate::ssh::{JumpChain, SharedReplies};
 use crate::{
@@ -121,7 +121,6 @@ impl VncSession {
 impl GfxSession for VncSession {
     fn pointer(&mut self, x: u16, y: u16, buttons: Buttons) -> io::Result<()> {
         self.buttons = buttons;
-        // RFB: bit 0 left, 1 middle, 2 right; the same as ours.
         self.send(Cmd::Pointer(x, y, buttons))
     }
 
@@ -173,6 +172,10 @@ async fn until_closed(cmds: &mut UnboundedReceiver<Cmd>) {
         }
     }
 }
+
+/// The ExtendedMouseButtons pseudo-encoding. A server that has it answers
+/// with an empty rectangle of this type.
+const EXTENDED_MOUSE: i32 = -316;
 
 /// Security type 30: Apple Remote Desktop.
 const ARD: u8 = 30;
@@ -715,7 +718,8 @@ async fn run(
     // 32 bpp, depth 24, little endian, true color, R G B at shifts 0/8/16:
     // in memory R, G, B, X.
     let mut setup = vec![0u8, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0];
-    let encodings: [i32; 6] = [16, 7, 1, 0, -223, -239]; // ZRLE, Tight, CopyRect, Raw, DesktopSize, Cursor
+    // ZRLE, Tight, CopyRect, Raw, DesktopSize, Cursor, ExtendedMouseButtons
+    let encodings: [i32; 7] = [16, 7, 1, 0, -223, -239, EXTENDED_MOUSE];
     setup.extend([2u8, 0]);
     setup.extend((encodings.len() as u16).to_be_bytes());
     for e in encodings {
@@ -733,6 +737,8 @@ async fn run(
     let mut zlib = Decompress::new(true);
     let mut tight_streams = crate::tight::Streams::default();
     let mut buttons: Buttons = 0;
+    // Whether the server takes the longer pointer message with more buttons.
+    let mut extended = false;
 
     loop {
         tokio::select! {
@@ -758,6 +764,10 @@ async fn run(
                                 let mut mask = vec![0u8; usize::from(rw).div_ceil(8) * usize::from(rh)];
                                 r.read_exact(&mut mask).await?;
                                 emit(GfxEvent::Cursor(cursor_shape(x, y, rw, rh, &px, &mask)));
+                                continue;
+                            }
+                            EXTENDED_MOUSE => {
+                                extended = true; // nothing follows
                                 continue;
                             }
                             0 => {
@@ -815,15 +825,15 @@ async fn run(
             cmd = cmds.recv() => match cmd {
                 Some(Cmd::Pointer(x, y, b)) => {
                     buttons = b;
-                    w.write_all(&pointer(x, y, b)).await?;
+                    w.write_all(&pointer(x, y, b, 0, extended)).await?;
                 }
                 Some(Cmd::Wheel(x, y, dx, dy)) => {
                     // Buttons 4/5 scroll up/down, 6/7 left/right: press and release.
                     let mut out = Vec::new();
                     for (count, bit) in [(-dy, 8u8), (dy, 16), (-dx, 32), (dx, 64)] {
                         for _ in 0..count.max(0) {
-                            out.extend(pointer(x, y, buttons | bit));
-                            out.extend(pointer(x, y, buttons));
+                            out.extend(pointer(x, y, buttons, bit, extended));
+                            out.extend(pointer(x, y, buttons, 0, extended));
                         }
                     }
                     w.write_all(&out).await?;
@@ -865,10 +875,25 @@ fn update_request(incremental: bool, w: u16, h: u16) -> Vec<u8> {
     m
 }
 
-fn pointer(x: u16, y: u16, buttons: Buttons) -> Vec<u8> {
-    let mut m = vec![5u8, buttons];
+/// A PointerEvent: the buttons held, plus `wheel`'s bits for a wheel click.
+///
+/// RFB's low three bits are left, middle and right, as ours are; the next
+/// four are the wheel, and the top one is back. A server that offered
+/// ExtendedMouseButtons (`extended`) also takes forward: the top bit then
+/// marks one more byte holding back and forward. Others can't be sent it.
+fn pointer(x: u16, y: u16, held: Buttons, wheel: u8, extended: bool) -> Vec<u8> {
+    let mut mask = held & (gfx::LEFT | gfx::MIDDLE | gfx::RIGHT) | wheel;
+    let side = u8::from(held & gfx::BACK != 0) | u8::from(held & gfx::FORWARD != 0) << 1;
+    let longer = extended && side != 0;
+    if longer || held & gfx::BACK != 0 {
+        mask |= 0x80;
+    }
+    let mut m = vec![5u8, mask];
     m.extend(x.to_be_bytes());
     m.extend(y.to_be_bytes());
+    if longer {
+        m.push(side);
+    }
     m
 }
 
@@ -1041,4 +1066,28 @@ pub fn zrle(data: &[u8], w: u16, h: u16) -> io::Result<Vec<u8>> {
         ty += 64;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    #[test]
+    fn pointer_message_buttons() {
+        let message = |held, wheel, extended| pointer(0x0102, 0x0304, held, wheel, extended);
+        for extended in [false, true] {
+            assert_eq!(message(gfx::LEFT, 0, extended), [5, 1, 1, 2, 3, 4]);
+            assert_eq!(message(gfx::MIDDLE | gfx::RIGHT, 16, extended), [5, 22, 1, 2, 3, 4]);
+        }
+        // The base protocol has back, as the top bit, but no forward.
+        assert_eq!(message(gfx::BACK, 0, false), [5, 0x80, 1, 2, 3, 4]);
+        assert_eq!(message(gfx::LEFT | gfx::FORWARD, 0, false), [5, 1, 1, 2, 3, 4]);
+        // Side buttons are never mistaken for the wheel.
+        assert_eq!(message(gfx::BACK, 0, true), [5, 0x80, 1, 2, 3, 4, 1]);
+        assert_eq!(message(gfx::FORWARD, 0, true), [5, 0x80, 1, 2, 3, 4, 2]);
+        assert_eq!(
+            message(gfx::LEFT | gfx::BACK | gfx::FORWARD, 8, true),
+            [5, 0x89, 1, 2, 3, 4, 3]
+        );
+    }
 }

@@ -22,6 +22,7 @@ const CHALLENGE: [u8; 16] = *b"0123456789abcdef";
 #[derive(Debug, PartialEq)]
 enum Input {
     Pointer(u8, u16, u16),
+    SideButtons(u8),
     Key(bool, u32),
     Clipboard(Vec<u8>),
 }
@@ -104,6 +105,10 @@ async fn server(inputs: UnboundedSender<Input>) -> u16 {
                     let n = s.read_u16().await.unwrap();
                     let mut e = vec![0u8; usize::from(n) * 4];
                     s.read_exact(&mut e).await.unwrap();
+                    assert!(
+                        e.as_chunks::<4>().0.contains(&(-316i32).to_be_bytes()),
+                        "asks for extended mouse buttons"
+                    );
                 }
                 3 => {
                     let mut req = [0u8; 9];
@@ -113,7 +118,10 @@ async fn server(inputs: UnboundedSender<Input>) -> u16 {
                     match updates {
                         // Full screen, Raw: green.
                         1 => {
-                            out.extend(1u16.to_be_bytes());
+                            out.extend(2u16.to_be_bytes());
+                            // Extended mouse buttons are taken: an empty rect.
+                            out.extend([0; 8]);
+                            out.extend((-316i32).to_be_bytes());
                             out.extend([0, 0, 0, 0]);
                             out.extend(W.to_be_bytes());
                             out.extend(H.to_be_bytes());
@@ -154,6 +162,10 @@ async fn server(inputs: UnboundedSender<Input>) -> u16 {
                     let b = s.read_u8().await.unwrap();
                     let (x, y) = (s.read_u16().await.unwrap(), s.read_u16().await.unwrap());
                     let _ = inputs.send(Input::Pointer(b, x, y));
+                    // The top bit marks the byte of side buttons.
+                    if b & 0x80 != 0 {
+                        let _ = inputs.send(Input::SideButtons(s.read_u8().await.unwrap()));
+                    }
                 }
                 6 => {
                     let mut pad = [0u8; 3];
@@ -272,8 +284,10 @@ async fn password_frames_and_input() {
     session.wheel(5, 6, 0, 1).unwrap();
     session.key("KeyA", "a", true).unwrap();
     session.clipboard("caf\u{e9} \u{2603}").unwrap();
+    session.pointer(5, 6, 16).unwrap(); // the forward button
+    session.pointer(5, 6, 0).unwrap();
     let mut got = Vec::new();
-    while got.len() < 5 {
+    while got.len() < 8 {
         got.push(
             tokio::time::timeout(Duration::from_secs(5), inputs.recv())
                 .await
@@ -289,6 +303,9 @@ async fn password_frames_and_input() {
             Input::Pointer(1, 5, 6),
             Input::Key(true, 0x61),
             Input::Clipboard(b"caf\xe9 ?".to_vec()), // Latin-1; the snowman becomes ?
+            Input::Pointer(0x80, 5, 6),
+            Input::SideButtons(2),
+            Input::Pointer(0, 5, 6),
         ]
     );
     session.close().unwrap();
