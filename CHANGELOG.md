@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a newly opened connection didn't get the keyboard.** Double-clicking a connection opened its tab but left focus on the connection list. Typing now goes to the new session, including one that is still connecting, however you opened it.
+
 ## v0.5.3 — tab color fixes and a No color choice; security updates
 
 - **Fixed: open tabs kept their old color.** Changing a connection's or folder's tab color now recolors its open tabs, including ones that take the color from a folder.
