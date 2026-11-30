@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.4 — fixes for keyboard focus, keyword highlighting, mouse side buttons and Windows updates; security update
+
 - **Fixed: a newly opened connection didn't get the keyboard.** Double-clicking a connection opened its tab but left focus on the connection list. Typing now goes to the new session, including one that is still connecting, however you opened it.
 - **Fixed: the mouse's back and forward buttons did nothing in a remote session.** The side buttons now reach an RDP computer. In VNC, back reaches the server, and forward does too if the server supports extended mouse buttons.
 - **Fixed: a mouse button could stay held down on the remote computer.** Buttons are now released when the remote screen loses focus, and a quick click made while another button is held is no longer missed.
