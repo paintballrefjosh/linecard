@@ -20,6 +20,7 @@ import { SftpView } from "./SftpView";
 import { Modal } from "./Dialog";
 import { ContextMenu } from "./ContextMenu";
 import { reconnect } from "../reconnect";
+import { focusSession } from "../focusSession";
 import { usePrefs } from "../prefs";
 import { broadcast, useBroadcast } from "../broadcast";
 
@@ -88,16 +89,9 @@ function SessionPanel({ api, params }: IDockviewPanelProps<PanelParams>) {
   );
 }
 
-/** Put the keyboard in a tab's session (terminal or remote screen). Selecting
- *  a tab leaves focus on the tab itself, so this runs just after. */
-function focusSession(dock: DockviewApi, id: string) {
-  const go = () =>
-    dock
-      .getPanel(id)
-      ?.view.content.element.querySelector<HTMLElement>("textarea.xterm-helper-textarea, canvas")
-      ?.focus();
-  requestAnimationFrame(go);
-  window.setTimeout(go, 60);
+/** Put the keyboard in a tab's session (terminal or remote screen). */
+function focusTab(dock: DockviewApi, id: string) {
+  focusSession(() => dock.getPanel(id)?.view.content.element);
 }
 
 /** Scroll the tab strip so all of `tab` shows (as little as needed). */
@@ -175,7 +169,7 @@ function SessionTab({ api, containerApi, params }: IDockviewPanelHeaderProps<Pan
         .filter(Boolean)
         .join("\n")}
       // Clicking a tab leaves focus on the tab; the keyboard belongs to the session.
-      onClick={() => focusSession(containerApi, api.id)}
+      onClick={() => focusTab(containerApi, api.id)}
       onContextMenu={(e) => {
         e.preventDefault();
         setMenu({ x: e.clientX, y: e.clientY });
@@ -233,7 +227,7 @@ function SessionTab({ api, containerApi, params }: IDockviewPanelHeaderProps<Pan
             {
               label: "Clone session",
               icon: <CopyPlus size={15} />,
-              onSelect: () => focusSession(containerApi, openConnection(containerApi, conn, { files: params.files, after: api.id })),
+              onSelect: () => openConnection(containerApi, conn, { files: params.files, after: api.id }),
             },
             { label: "Close tab", icon: <X size={15} />, onSelect: () => askClose(api.id) },
           ]}
@@ -257,9 +251,10 @@ let counter = 0;
 const sessionKey = (conn: ConnectionNode) => (conn.id.startsWith("quick-") ? `${conn.kind}:${conn.endpoint}` : conn.id);
 
 /** Open a connection as a tab in the active pane, or just right of the tab
- *  `after` (Clone session). A second session to the same connection is titled
- *  "name (2)"; numbers stay put while a tab is open and the lowest free one is
- *  reused, so the first session is plain "name". Returns the new panel's id. */
+ *  `after` (Clone session), and put the keyboard in it. A second session to the
+ *  same connection is titled "name (2)"; numbers stay put while a tab is open
+ *  and the lowest free one is reused, so the first session is plain "name".
+ *  Returns the new panel's id. */
 export function openConnection(
   api: DockviewApi,
   conn: ConnectionNode,
@@ -289,6 +284,7 @@ export function openConnection(
         ? { referenceGroup: api.activeGroup }
         : undefined,
   });
+  focusTab(api, id);
   return id;
 }
 
@@ -439,7 +435,7 @@ export function Workspace({
       );
       const next = tabs[(at + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length];
       next.api.setActive();
-      focusSession(a, next.id);
+      focusTab(a, next.id);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

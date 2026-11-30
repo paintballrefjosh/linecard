@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Fixed: a newly opened connection didn't get the keyboard.** Double-clicking a connection opened its tab but left focus on the connection list. Typing now goes to the new session, including one that is still connecting, however you opened it.
+- **Fixed: the mouse's back and forward buttons did nothing in a remote session.** The side buttons now reach an RDP computer. In VNC, back reaches the server, and forward does too if the server supports extended mouse buttons.
+- **Fixed: a mouse button could stay held down on the remote computer.** Buttons are now released when the remote screen loses focus, and a quick click made while another button is held is no longer missed.
+- **Ignore case in one keyword rule.** A regular expression that starts with `(?i)` ignores case, even in a profile with Match case ticked. Before, it was skipped as invalid.
+- **Fixed: keywords sometimes weren't colored.** A match that ran into text already colored by a rule higher in the list was dropped whole, so a rule like `not.*` could miss `notconnect`. Now only the shared text keeps the higher rule's color.
+- **Fixed: a Windows update could fail with "Failed to kill Linecard".** If Linecard was slow to exit for an update, for example because it crashed on the way out, the installer gave up. It now waits up to 30 seconds for Linecard to finish closing.
+- **Security: dependencies updated.** `curve25519-dalek` 5.1.0 fixes wrong results from its AVX-512 code (RUSTSEC-2026-0620), which Linecard's release builds don't turn on. The older 4.1.3 copy is gone too: sync now uses `ed25519-dalek` 3.
+
 ## v0.5.3 — tab color fixes and a No color choice; security updates
 
 - **Fixed: open tabs kept their old color.** Changing a connection's or folder's tab color now recolors its open tabs, including ones that take the color from a folder.

@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type WheelEvent,
+} from "react";
 import { RotateCw, Volume2, VolumeX } from "lucide-react";
 import { getBackend, type GfxHandle } from "../api";
 import { PcmPlayer } from "../audio";
+import { buttonsOf, isSideButton } from "../pointer";
 import { reconnect } from "../reconnect";
 import type { AuthEvent, ConnectionNode, GfxEvent, HostKeyEvent, PromptReply } from "../types";
 import { KindIcon, kindLabel } from "./icons";
@@ -14,9 +23,6 @@ interface Props {
   panelId?: string;
   onStatus(status: SessionStatus): void;
 }
-
-/** Browser buttons (left 1, right 2, middle 4) → ours (left 1, middle 2, right 4). */
-const buttonsOf = (b: number) => (b & 1) | ((b & 4) >> 1) | ((b & 2) << 1);
 
 /** A VNC or RDP session: the remote screen on a canvas, scaled to fit the
  *  tab, with mouse and keyboard going back to it. */
@@ -42,6 +48,7 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
     let handle: GfxHandle | null = null;
     setEnded(undefined);
     setScreen(null);
+    last.current = { x: 0, y: 0, b: 0 }; // a new session holds no buttons
     statusRef.current("connecting");
     const el = box.current;
     const width = Math.max(640, Math.round(el?.clientWidth ?? 1024));
@@ -67,7 +74,6 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
           setPrompt(null);
           resize(e.width, e.height);
           statusRef.current("connected");
-          canvas.current?.focus();
           break;
         case "resized":
           resize(e.width, e.height);
@@ -164,10 +170,15 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
     };
   };
   const pending = useRef<{ x: number; y: number; b: number } | null>(null);
+  /** The pointer as last seen: where it is and the buttons held. */
+  const last = useRef({ x: 0, y: 0, b: 0 });
   const pointer = (e: PointerEvent) => {
     const { x, y } = at(e);
     const b = buttonsOf(e.buttons);
-    if (e.type === "pointermove") {
+    // A button pressed or let go while another is held arrives as a move.
+    const moveOnly = e.type === "pointermove" && b === last.current.b;
+    last.current = { x, y, b };
+    if (moveOnly) {
       // One move per frame is plenty.
       const first = pending.current === null;
       pending.current = { x, y, b };
@@ -187,12 +198,26 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
     }
     e.preventDefault();
   };
+  /** Let go of any held buttons: their release may never reach us once focus
+   *  or the pointer capture is gone. */
+  const release = () => {
+    const { x, y, b } = last.current;
+    if (!b) return;
+    last.current = { x, y, b: 0 };
+    pending.current = null;
+    session.current?.pointer(x, y, 0);
+  };
+  /** Keep the side buttons from also moving the webview through its history. */
+  const keepSideButton = (e: MouseEvent) => {
+    if (isSideButton(e.button)) e.preventDefault();
+  };
   const wheel = (e: WheelEvent) => {
     const { x, y } = at(e);
     const notch = (d: number) => (d === 0 ? 0 : Math.sign(d) * Math.max(1, Math.round(Math.abs(d) / 100)));
     session.current?.wheel(x, y, notch(e.deltaX), notch(e.deltaY));
   };
   const key = (e: KeyboardEvent, down: boolean) => {
+    if (!screen) return; // still connecting: nothing to type into yet
     // Ctrl+Shift+V pastes the clipboard as typing.
     if (down && e.ctrlKey && e.shiftKey && e.code === "KeyV") {
       e.preventDefault();
@@ -208,7 +233,7 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
   /** VNC: when the screen gets focus, offer the local clipboard if it changed,
    *  so a plain Ctrl+V on the remote side pastes it. */
   const shareClipboard = () => {
-    if (conn.kind !== "vnc" && conn.kind !== "rdp") return;
+    if (!screen || (conn.kind !== "vnc" && conn.kind !== "rdp")) return;
     void getBackend()
       .then((b) => b.clipboardRead())
       .then((t) => {
@@ -217,6 +242,12 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
         session.current?.clipboard(t);
       });
   };
+
+  // A screen that had focus while connecting gets no focus event once it's up.
+  const shown = screen !== null;
+  useEffect(() => {
+    if (shown && document.activeElement === canvas.current) shareClipboard();
+  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reply = (r: PromptReply) => {
     setPrompt(null);
@@ -230,10 +261,24 @@ export function RemoteView({ conn, panelId, onStatus }: Props) {
         ref={canvas}
         className="remote-screen"
         tabIndex={0}
-        style={screen ? { aspectRatio: `${screen.w} / ${screen.h}` } : { display: "none" }}
+        // While connecting it is invisible but can still take focus, so a new
+        // tab has the keyboard from the start.
+        style={
+          screen
+            ? { aspectRatio: `${screen.w} / ${screen.h}` }
+            : ended === undefined
+              ? { position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }
+              : { display: "none" }
+        }
         onPointerDown={pointer}
         onPointerUp={pointer}
         onPointerMove={pointer}
+        onPointerCancel={release}
+        onLostPointerCapture={release}
+        onBlur={release}
+        onMouseDown={keepSideButton}
+        onMouseUp={keepSideButton}
+        onAuxClick={keepSideButton}
         onWheel={wheel}
         onFocus={shareClipboard}
         onKeyDown={(e) => key(e, true)}
