@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Fixed: a newly opened connection didn't get the keyboard.** Double-clicking a connection opened its tab but left focus on the connection list. Typing now goes to the new session, including one that is still connecting, however you opened it.
+- **Fixed: the mouse's back and forward buttons did nothing in a remote session.** The side buttons now reach an RDP computer. In VNC, back reaches the server, and forward does too if the server supports extended mouse buttons.
+- **Fixed: a mouse button could stay held down on the remote computer.** Buttons are now released when the remote screen loses focus, and a quick click made while another button is held is no longer missed.
 - **Security: dependencies updated.** `curve25519-dalek` 5.1.0 fixes wrong results from its AVX-512 code (RUSTSEC-2026-0620), which Linecard's release builds don't turn on. The older 4.1.3 copy is gone too: sync now uses `ed25519-dalek` 3.
 
 ## v0.5.3 — tab color fixes and a No color choice; security updates
