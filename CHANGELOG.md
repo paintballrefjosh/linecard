@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Fixed: a newly opened connection didn't get the keyboard.** Double-clicking a connection opened its tab but left focus on the connection list. Typing now goes to the new session, including one that is still connecting, however you opened it.
+- **Security: dependencies updated.** `curve25519-dalek` 5.1.0 fixes wrong results from its AVX-512 code (RUSTSEC-2026-0620), which Linecard's release builds don't turn on. The older 4.1.3 copy is gone too: sync now uses `ed25519-dalek` 3.
 
 ## v0.5.3 — tab color fixes and a No color choice; security updates
 
