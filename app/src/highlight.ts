@@ -1,6 +1,6 @@
 import type { IDecoration, IDisposable, IMarker, Terminal } from "@xterm/xterm";
-import type { Theme } from "./theme";
-import { terminalThemes } from "./theme";
+import type { Theme } from "./theme.ts";
+import { terminalThemes } from "./theme.ts";
 
 /** Named colors follow the terminal theme; anything else is "#rrggbb". */
 export type PaletteColor = "red" | "amber" | "green" | "blue" | "purple";
@@ -63,15 +63,22 @@ export function colorFor(color: string, theme: Theme): string {
   return isPalette(color) ? terminalThemes[theme][ansiName[color]] : color;
 }
 
-/** The regex for one rule; null if it doesn't compile. Words match whole
- *  (hyphens count as part of a word, so "down" doesn't match inside
- *  "err-disabled-down"). */
+/** The regex for one rule; null if it doesn't compile. A regular
+ *  expression starting with "(?i)" ignores case even when `matchCase` is
+ *  set. Words match whole (hyphens count as part of a word, so "down"
+ *  doesn't match inside "err-disabled-down"). */
 export function ruleRegex(rule: HighlightRule, matchCase: boolean): RegExp | null {
-  const text = rule.regex ? rule.text : rule.text.trim();
-  if (!text) return null;
-  const source = rule.regex ? text : `(?<![\\w-])${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`;
+  let source = rule.regex ? rule.text : rule.text.trim();
+  let ignoreCase = !matchCase;
+  // JavaScript has no leading "(?i)", so turn it into the regex flag.
+  if (rule.regex && source.startsWith("(?i)")) {
+    source = source.slice("(?i)".length);
+    ignoreCase = true;
+  }
+  if (!source) return null;
+  if (!rule.regex) source = `(?<![\\w-])${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`;
   try {
-    return new RegExp(source, matchCase ? "g" : "gi");
+    return new RegExp(source, ignoreCase ? "gi" : "g");
   } catch {
     return null;
   }
@@ -86,21 +93,25 @@ export function compileProfile(p: HighlightProfile): Compiled {
   });
 }
 
-/** Matches in one line of text: [start, length, color]. Earlier rules win
- *  where matches overlap; empty matches are ignored. */
+/** Matches in one line of text: [start, length, color]. Where matches
+ *  overlap, the earlier rule keeps the shared characters and the later one
+ *  colors the rest of its match; empty matches are ignored. */
 export function findMatches(line: string, compiled: Compiled): [number, number, string][] {
   const out: [number, number, string][] = [];
   const taken = new Uint8Array(line.length);
   for (const { re, color } of compiled) {
     for (const m of line.matchAll(re)) {
-      const start = m.index ?? 0;
-      const end = start + m[0].length;
-      if (end === start) continue;
-      let free = true;
-      for (let i = start; i < end && free; i++) free = !taken[i];
-      if (!free) continue;
-      taken.fill(1, start, end);
-      out.push([start, end - start, color]);
+      let i = m.index ?? 0;
+      const end = i + m[0].length;
+      while (i < end) {
+        if (taken[i]) {
+          i++;
+          continue;
+        }
+        const start = i;
+        while (i < end && !taken[i]) taken[i++] = 1;
+        out.push([start, i - start, color]);
+      }
     }
   }
   return out.sort((a, b) => a[0] - b[0]);
