@@ -1,7 +1,8 @@
 //! What's left behind when Linecard crashes, for a bug report.
 //!
 //! A Rust panic goes to the debug log. On Windows, a hard crash (an access
-//! violation in Linecard or a library it uses) also writes a minidump:
+//! violation or heap corruption, in Linecard or a library it uses) also
+//! writes a minidump:
 //! Windows' own error reporting keeps only the address, which can't be
 //! traced without the threads and stacks. Dumps are written to
 //! `crashes/new` and, on the next start, logged and moved up to `crashes`,
@@ -96,11 +97,12 @@ mod dump {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE, STATUS_HEAP_CORRUPTION};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithThreadInfo, MiniDumpWithUnloadedModules, MiniDumpWriteDump,
-        SetUnhandledExceptionFilter, EXCEPTION_POINTERS, MINIDUMP_EXCEPTION_INFORMATION,
+        AddVectoredExceptionHandler, MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithThreadInfo,
+        MiniDumpWithUnloadedModules, MiniDumpWriteDump, SetUnhandledExceptionFilter, EXCEPTION_POINTERS,
+        MINIDUMP_EXCEPTION_INFORMATION,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId};
 
@@ -117,9 +119,12 @@ mod dump {
         );
         let wide = dir.join(name).as_os_str().encode_wide_nul();
         if PATH.set(wide).is_ok() {
-            // SAFETY: `on_crash` matches the filter signature and only reads
+            // SAFETY: the handlers match their signatures and only read
             // `PATH`, which is never changed after this.
-            unsafe { SetUnhandledExceptionFilter(Some(on_crash)) };
+            unsafe {
+                SetUnhandledExceptionFilter(Some(on_crash));
+                AddVectoredExceptionHandler(1, Some(on_exception));
+            }
         }
     }
 
@@ -131,6 +136,19 @@ mod dump {
             use std::os::windows::ffi::OsStrExt;
             self.encode_wide().chain([0]).collect()
         }
+    }
+
+    /// Runs for every exception, handled or not, so it passes on all but one:
+    /// Windows ends the process for heap corruption without calling the
+    /// unhandled exception filter. That one is never recoverable.
+    unsafe extern "system" fn on_exception(info: *mut EXCEPTION_POINTERS) -> i32 {
+        const CONTINUE_SEARCH: i32 = 0;
+        // SAFETY: Windows passes valid exception pointers.
+        if unsafe { (*(*info).ExceptionRecord).ExceptionCode } != STATUS_HEAP_CORRUPTION {
+            return CONTINUE_SEARCH;
+        }
+        // SAFETY: as above.
+        unsafe { on_crash(info) }
     }
 
     /// Runs on the crashing thread for an exception nothing else handled.
@@ -181,6 +199,46 @@ mod dump {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Corrupts the heap for real, in a child process (this test run again).
+    #[cfg(windows)]
+    #[test]
+    fn heap_corruption_writes_a_dump() {
+        const CHILD: &str = "LINECARD_TEST_HEAP_CORRUPTION";
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetProcessHeap() -> *mut std::ffi::c_void;
+            fn HeapAlloc(heap: *mut std::ffi::c_void, flags: u32, size: usize) -> *mut std::ffi::c_void;
+            fn HeapFree(heap: *mut std::ffi::c_void, flags: u32, block: *mut std::ffi::c_void) -> i32;
+        }
+        if let Some(dir) = std::env::var_os(CHILD) {
+            dump::arm(Path::new(&dir));
+            // SAFETY: not safe: freeing a block twice is the corruption
+            // under test, and Windows ends this process for it.
+            unsafe {
+                let heap = GetProcessHeap();
+                let block = HeapAlloc(heap, 0, 64);
+                HeapFree(heap, 0, block);
+                HeapFree(heap, 0, block);
+            }
+            std::process::exit(0);
+        }
+        let dir = std::env::temp_dir().join(format!("linecard-heap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "crash::tests::heap_corruption_writes_a_dump"])
+            .env(CHILD, &dir)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(0xC0000374_u32 as i32));
+        let dumps: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(dumps.len(), 1);
+        let dump = fs::read(dumps[0].path()).unwrap();
+        assert!(dump.starts_with(b"MDMP") && dump.len() > 10_000, "{} bytes", dump.len());
+        if std::env::var_os("LINECARD_TEST_KEEP").is_none() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
 
     #[test]
     fn new_dumps_are_reported_once_and_old_ones_pruned() {

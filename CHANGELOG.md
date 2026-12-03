@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Crash dumps cover heap corruption on Windows.** When Windows finds Linecard's memory corrupted, it ends the program in a way that skipped the crash dump. Linecard now saves a dump for that too.
+
 ## v0.5.4 — fixes for keyboard focus, keyword highlighting, mouse side buttons and Windows updates; security update
 
 - **Fixed: a newly opened connection didn't get the keyboard.** Double-clicking a connection opened its tab but left focus on the connection list. Typing now goes to the new session, including one that is still connecting, however you opened it.
