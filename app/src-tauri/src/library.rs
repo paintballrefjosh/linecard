@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use linecard_core_model::{
-    Connection, ConnectionKind, Credential, Endpoint, Folder, HighlightProfile, Settings, Snippet, SyncedSecret, Tree,
-    VaultMeta,
+    Connection, ConnectionKind, Credential, Endpoint, Folder, HighlightProfile, Settings, Snippet, SortMode,
+    SyncedSecret, Tree, VaultMeta,
 };
 use linecard_core_store::Store;
 use linecard_core_sync::{ChangeTracker, Hlc, ObjectState, Op, Replica, Value};
@@ -331,12 +331,34 @@ fn settings_fields(prefix: &str, s: &Settings, out: &mut Fields) {
     }
 }
 
+/// A sort mode as stored: name order (the default) is no value, so data
+/// written before sort modes existed reads as name order.
+fn sort_value(mode: SortMode) -> Value {
+    match mode {
+        SortMode::Name => Value::Null,
+        mode => Value::Str(mode.as_str().into()),
+    }
+}
+
+fn get_sort(o: &ObjectState, field: &str) -> SortMode {
+    get_str(o, field).map_or(SortMode::Name, |s| SortMode::parse(&s))
+}
+
+/// The global settings object: app-wide defaults and how the top level sorts.
+fn global_fields(t: &Tree) -> Fields {
+    let mut m = Fields::new();
+    settings_fields("defaults", &t.global, &mut m);
+    m.insert("root_sort".into(), sort_value(t.root_sort));
+    m
+}
+
 fn folder_fields(f: &Folder) -> Fields {
     let mut m = Fields::new();
     m.insert("name".into(), Value::Str(f.name.clone()));
     m.insert("parent".into(), opt_str(&f.parent));
     m.insert("order".into(), Value::Float(f.order));
     m.insert("color".into(), opt_str(&f.color));
+    m.insert("sort".into(), sort_value(f.sort));
     settings_fields("defaults", &f.defaults, &mut m);
     m
 }
@@ -399,7 +421,7 @@ fn changed_ids(old: &Tree, new: &Tree, live: impl Fn(&str) -> bool) -> BTreeSet<
             out.insert(id.to_string());
         }
     };
-    check(GLOBAL_ID, old.global == new.global);
+    check(GLOBAL_ID, old.global == new.global && old.root_sort == new.root_sort);
     if old.vault.is_some() || new.vault.is_some() {
         check(VAULT_ID, old.vault == new.vault);
     }
@@ -477,9 +499,7 @@ fn object_fields(t: &Tree, id: &str) -> Option<(&'static str, Fields)> {
         return Some((KIND_FOLDER, folder_fields(f)));
     }
     if id == GLOBAL_ID {
-        let mut global = Fields::new();
-        settings_fields("defaults", &t.global, &mut global);
-        return Some((KIND_SETTINGS, global));
+        return Some((KIND_SETTINGS, global_fields(t)));
     }
     None
 }
@@ -488,9 +508,7 @@ fn object_fields(t: &Tree, id: &str) -> Option<(&'static str, Fields)> {
 #[cfg(test)]
 fn snapshot(t: &Tree) -> BTreeMap<String, (&'static str, Fields)> {
     let mut out = BTreeMap::new();
-    let mut global = Fields::new();
-    settings_fields("defaults", &t.global, &mut global);
-    out.insert(GLOBAL_ID.to_string(), (KIND_SETTINGS, global));
+    out.insert(GLOBAL_ID.to_string(), (KIND_SETTINGS, global_fields(t)));
     for f in t.folders() {
         out.insert(f.id.clone(), (KIND_FOLDER, folder_fields(f)));
     }
@@ -566,6 +584,10 @@ pub fn project(replica: &Replica) -> Tree {
         .map(|(_, o)| get_settings(o, "defaults"))
         .unwrap_or_default();
     let mut tree = Tree::new(global);
+    tree.root_sort = live
+        .iter()
+        .find(|(id, o)| id.as_str() == GLOBAL_ID && o.kind == KIND_SETTINGS)
+        .map_or(SortMode::Name, |(_, o)| get_sort(o, "root_sort"));
     tree.vault = live
         .iter()
         .find(|(id, o)| id.as_str() == VAULT_ID && o.kind == KIND_VAULT)
@@ -649,6 +671,7 @@ pub fn project(replica: &Replica) -> Tree {
             order: get_f64(o, "order"),
             color: get_str(o, "color"),
             defaults: get_settings(o, "defaults"),
+            sort: get_sort(o, "sort"),
         })
         .filter(|f| !f.parent.as_deref().is_some_and(is_deleted_folder))
         .collect();
@@ -738,6 +761,7 @@ mod tests {
             order: 0.0,
             color: None,
             defaults: Settings::default(),
+            sort: SortMode::Name,
         }
     }
 
@@ -911,6 +935,31 @@ mod tests {
         let lib = Library::open(&path, sample).unwrap();
         assert!(lib.tree().connection("leaf01").is_ok());
         assert_eq!(lib.tree().connection("spine01").unwrap().name, "spine01");
+    }
+
+    #[test]
+    fn sort_modes_survive_a_restart() {
+        let path = temp_db();
+        {
+            let mut lib = Library::open(&path, sample).unwrap();
+            // A new library starts in name order everywhere.
+            assert_eq!(lib.tree().sort_mode(Some("dc")), SortMode::Name);
+            assert_eq!(lib.tree().root_sort, SortMode::Name);
+            lib.edit(|t| {
+                t.set_sort_mode(Some("dc"), SortMode::Custom).map_err(err)?;
+                t.set_sort_mode(None, SortMode::Custom).map_err(err)
+            })
+            .unwrap();
+        }
+        let mut lib = Library::open(&path, |_| panic!("seeded twice")).unwrap();
+        assert_eq!(lib.tree().sort_mode(Some("dc")), SortMode::Custom);
+        assert_eq!(lib.tree().sort_mode(Some("spine")), SortMode::Name);
+        assert_eq!(lib.tree().root_sort, SortMode::Custom);
+        // Back to name order is written as clearing the field.
+        lib.edit(|t| t.set_sort_mode(Some("dc"), SortMode::Name).map_err(err))
+            .unwrap();
+        assert_eq!(lib.replica.object("dc").unwrap().get("sort"), Some(&Value::Null));
+        assert_eq!(lib.tree().sort_mode(Some("dc")), SortMode::Name);
     }
 
     #[test]

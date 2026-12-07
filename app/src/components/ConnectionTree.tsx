@@ -8,10 +8,12 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from "react-arborist";
 import {
+  ArrowDownAZ,
   Check,
   ChevronDown,
   ChevronRight,
@@ -22,7 +24,9 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  GripVertical,
   KeyRound,
+  ListOrdered,
   Pencil,
   Play,
   Plus,
@@ -31,7 +35,8 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import type { ChangeKind, ConnectionNode, PendingChange, TreeNode } from "../types";
+import type { ChangeKind, ConnectionNode, PendingChange, SortMode, TreeNode } from "../types";
+import { canDrop, sortOf } from "../treeSort";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { ConfirmDialog } from "./Dialog";
 import { ChangeGlyph, KindIcon, Undo2, changeLabel } from "./icons";
@@ -63,6 +68,10 @@ interface Props {
   onAckAll(): void;
   onRevert(opId: string): void;
   onMove(id: string, parentId: string | null, index: number): void;
+  /** How the top level is ordered; folders carry their own `sort`. */
+  rootSort: SortMode;
+  /** Change how a folder (null = the top level) orders its children. */
+  onSort(folderId: string | null, mode: SortMode): void;
   /** Collapsed folders, remembered between runs. */
   closedFolders: string[];
   onClosedFolders(ids: string[]): void;
@@ -74,6 +83,48 @@ function folderIds(nodes: TreeNode[]): string[] {
 
 /** Folder a node lives in (null = top level). */
 const parentIdOf = (n: NodeApi<TreeNode>) => (n.level > 0 && n.parent ? n.parent.id : null);
+
+/** How the folder a node lives in orders its children. */
+const parentSortOf = (n: NodeApi<TreeNode>, rootSort: SortMode) =>
+  sortOf(n.level > 0 && n.parent ? n.parent.data : null, rootSort);
+
+const otherSort = (mode: SortMode): SortMode => (mode === "custom" ? "name" : "custom");
+
+const sortLabel = (mode: SortMode, where: string) =>
+  mode === "custom"
+    ? `${where}: custom order (drag to rearrange). Click to sort by name.`
+    : `${where}: sorted by name. Click to arrange by hand.`;
+
+/** The icon that shows, and switches, how a folder orders its children. */
+function SortButton({ mode, where, onSort }: { mode: SortMode; where: string; onSort(mode: SortMode): void }) {
+  const label = sortLabel(mode, where);
+  return (
+    <button
+      type="button"
+      className={`tree-sort ${mode === "custom" ? "is-custom" : ""}`}
+      title={label}
+      aria-label={label}
+      aria-pressed={mode === "custom"}
+      draggable={false}
+      // Keep the click from opening/closing the folder, selecting or dragging the row.
+      onMouseDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSort(otherSort(mode));
+      }}
+    >
+      {mode === "custom" ? <ListOrdered size={14} /> : <ArrowDownAZ size={14} />}
+    </button>
+  );
+}
+
+/** Show the whole address on hover, but only when it's cut off. */
+function titleIfClipped(e: ReactMouseEvent<HTMLElement>, text: string) {
+  const el = e.currentTarget;
+  if (el.scrollWidth > el.clientWidth) el.title = text;
+  else el.removeAttribute("title");
+}
 
 /** Whether a node's name (or a connection's address) contains the search text. */
 function matchesSearch(d: TreeNode, term: string): boolean {
@@ -152,6 +203,8 @@ interface RowCtxValue {
   scheduleHide(): void;
   openMenu(x: number, y: number, node: NodeApi<TreeNode> | null): void;
   onOpen(conn: ConnectionNode): void;
+  rootSort: SortMode;
+  onSort(folderId: string | null, mode: SortMode): void;
 }
 
 const RowCtx = createContext<RowCtxValue>({
@@ -160,6 +213,8 @@ const RowCtx = createContext<RowCtxValue>({
   scheduleHide: () => {},
   openMenu: () => {},
   onOpen: () => {},
+  rootSort: "name",
+  onSort: () => {},
 });
 
 function RenameInput({ node }: { node: NodeApi<TreeNode> }) {
@@ -183,11 +238,12 @@ function RenameInput({ node }: { node: NodeApi<TreeNode> }) {
 }
 
 function Row({ node, style, dragHandle }: NodeRendererProps<TreeNode>) {
-  const { showHover, scheduleHide, openMenu, onOpen, dropParent } = useContext(RowCtx);
+  const { showHover, scheduleHide, openMenu, onOpen, dropParent, rootSort, onSort } = useContext(RowCtx);
   const d = node.data;
   const change = d.change;
   const below = d.type === "folder" && !node.isOpen ? changedBelow(d) : 0;
   const dropInto = dropParent === d.id && !node.isDragging;
+  const movable = parentSortOf(node, rootSort) === "custom";
   return (
     <div
       ref={dragHandle}
@@ -220,7 +276,14 @@ function Row({ node, style, dragHandle }: NodeRendererProps<TreeNode>) {
         </>
       )}
       {node.isEditing ? <RenameInput node={node} /> : <span className="tree-name">{d.name}</span>}
-      {d.type === "connection" && !node.isEditing && <span className="tree-endpoint">{d.endpoint}</span>}
+      {d.type === "connection" && !node.isEditing && (
+        <span className="tree-endpoint" onMouseEnter={(e) => titleIfClipped(e, d.endpoint)}>
+          {d.endpoint}
+        </span>
+      )}
+      {d.type === "folder" && !node.isEditing && (
+        <SortButton mode={sortOf(d, rootSort)} where={d.name} onSort={(mode) => onSort(d.id, mode)} />
+      )}
       {change && (
         <span className="chg-glyph" aria-label={changeLabel[change.kind]}>
           <ChangeGlyph kind={change.kind} />
@@ -229,6 +292,11 @@ function Row({ node, style, dragHandle }: NodeRendererProps<TreeNode>) {
       {below > 0 && (
         <span className="chg-count" title={`${below} changed inside`}>
           {below}
+        </span>
+      )}
+      {movable && !node.isEditing && (
+        <span className="tree-grip" title="Drag to rearrange" aria-hidden>
+          <GripVertical size={14} />
         </span>
       )}
     </div>
@@ -244,6 +312,8 @@ export function ConnectionTree({
   onAckAll,
   onRevert,
   onMove,
+  rootSort,
+  onSort,
   closedFolders,
   onClosedFolders,
 }: Props) {
@@ -346,6 +416,10 @@ export function ConnectionTree({
     );
 
   const menuItems = (n: NodeApi<TreeNode> | null): MenuItem[] => {
+    const sortItem = (folderId: string | null, mode: SortMode): MenuItem =>
+      mode === "custom"
+        ? { label: "Sort by name", icon: <ArrowDownAZ size={15} />, onSelect: () => onSort(folderId, "name") }
+        : { label: "Arrange by hand", icon: <ListOrdered size={15} />, onSelect: () => onSort(folderId, "custom") };
     const create = (folderId: string | null): MenuItem[] => [
       { label: "New connection…", icon: <Plus size={15} />, onSelect: () => actions.newConnection(folderId) },
       { label: "New folder", icon: <FolderPlus size={15} />, onSelect: () => newFolder(folderId) },
@@ -356,6 +430,7 @@ export function ConnectionTree({
         "separator",
         { label: "Import connections…", icon: <FileInput size={15} />, onSelect: actions.importConnections },
         "separator",
+        sortItem(null, rootSort),
         {
           label: "Expand all",
           icon: <ChevronsUpDown size={15} />,
@@ -412,6 +487,7 @@ export function ConnectionTree({
           icon: <Settings2 size={15} />,
           onSelect: () => actions.folderSettings(d.id, parentIdOf(n)),
         },
+        sortItem(d.id, sortOf(d, rootSort)),
         rename,
         del,
       ];
@@ -489,7 +565,15 @@ export function ConnectionTree({
 
   return (
     <RowCtx.Provider
-      value={{ dropParent, showHover, scheduleHide, openMenu: (x, y, node) => setMenu({ x, y, node }), onOpen }}
+      value={{
+        dropParent,
+        showHover,
+        scheduleHide,
+        openMenu: (x, y, node) => setMenu({ x, y, node }),
+        onOpen,
+        rootSort,
+        onSort,
+      }}
     >
       <section className="tree-pane" aria-label="Connections">
         <div className="tree-search">
@@ -500,6 +584,7 @@ export function ConnectionTree({
             placeholder="Search connections"
             aria-label="Search connections"
           />
+          <SortButton mode={rootSort} where="Top level" onSort={(mode) => onSort(null, mode)} />
         </div>
 
         {changes.length > 0 && (
@@ -552,7 +637,14 @@ export function ConnectionTree({
               }}
               searchTerm={search}
               searchMatch={(n: NodeApi<TreeNode>, term: string) => matchesSearch(n.data, term)}
-              disableDrop={({ parentNode }) => parentNode.data?.type === "connection"}
+              disableDrop={({ parentNode, dragNodes }) => {
+                const target = parentNode.isRoot ? null : parentNode.data;
+                return !canDrop(
+                  target,
+                  sortOf(target, rootSort),
+                  dragNodes.map((n) => ({ parentId: parentIdOf(n) })),
+                );
+              }}
               onRename={({ id, name, node }) => {
                 if (name.trim() && name.trim() !== node.data.name) report(actions.rename(id, name));
               }}

@@ -1,7 +1,8 @@
 //! JSON shapes sent to the UI. Keep in sync with app/src/types.ts.
 
 use linecard_core_model::{
-    Connection, ConnectionKind, Endpoint, FlowControl, LogonStep, Parity, PortForward, SerialSettings, Settings, Tree,
+    Connection, ConnectionKind, Endpoint, FlowControl, LogonStep, Parity, PortForward, SerialSettings, Settings,
+    SortMode, Tree,
 };
 use linecard_core_sync::{ChangeKind, ChangeTracker, PendingChange, Value};
 use serde::{Deserialize, Serialize};
@@ -70,6 +71,8 @@ pub enum TreeNodeDto {
         /// The color to draw, own or inherited.
         #[serde(rename = "tabColor", skip_serializing_if = "Option::is_none")]
         tab_color: Option<String>,
+        /// How the folder orders its children.
+        sort: SortMode,
         #[serde(skip_serializing_if = "Option::is_none")]
         change: Option<PendingChangeDto>,
         children: Vec<TreeNodeDto>,
@@ -97,6 +100,7 @@ pub fn tree_dto(tree: &Tree, changes: &ChangeTracker, parent: Option<&str>) -> V
             .resolve_folder(&f.id)
             .ok()
             .and_then(|r| r.settings.shown_tab_color().map(str::to_string)),
+        sort: f.sort,
         change: change(&f.id),
         children: tree_dto(tree, changes, Some(&f.id)),
     });

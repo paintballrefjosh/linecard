@@ -125,6 +125,7 @@ mod tests {
             order: 0.0,
             color: None,
             defaults: Settings::default(),
+            sort: Default::default(),
         };
         let mut tree = Tree::default();
         tree.add_folder(folder("dc", None)).unwrap();
