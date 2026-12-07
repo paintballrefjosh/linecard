@@ -6,6 +6,83 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ConnectionKind, Endpoint, ObjectId, Resolved, Settings, Source};
 
+/// How a folder (or the top level) orders what it holds. Folders always come
+/// before connections; this orders each group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(rename_all = "lowercase"))]
+pub enum SortMode {
+    /// Alphabetical, ignoring case. The default, and what data written
+    /// before sort modes existed gets.
+    #[default]
+    Name,
+    /// The order the user arranged by dragging (each item's `order`).
+    Custom,
+}
+
+impl SortMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SortMode::Name => "name",
+            SortMode::Custom => "custom",
+        }
+    }
+
+    /// Read a stored value. Anything unknown (say, a mode added by a newer
+    /// version) falls back to `Name`.
+    pub fn parse(s: &str) -> SortMode {
+        match s {
+            "custom" => SortMode::Custom,
+            _ => SortMode::Name,
+        }
+    }
+}
+
+/// Order for name sorting: ignoring case, with runs of digits compared as
+/// numbers ("sw2" before "sw10"), then exact, so it is stable.
+fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+    natural(&a.to_lowercase(), &b.to_lowercase()).then_with(|| a.cmp(b))
+}
+
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut a, mut b) = (a, b);
+    loop {
+        let (Some(ca), Some(cb)) = (a.chars().next(), b.chars().next()) else {
+            return a.len().cmp(&b.len());
+        };
+        if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let split = |s: &str| s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+            let (na, ra) = a.split_at(split(a));
+            let (nb, rb) = b.split_at(split(b));
+            let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+            let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            (a, b) = (ra, rb);
+        } else {
+            if ca != cb {
+                return ca.cmp(&cb);
+            }
+            (a, b) = (&a[ca.len_utf8()..], &b[cb.len_utf8()..]);
+        }
+    }
+}
+
+/// Sort siblings for display under `mode`; ties end on the id so the order
+/// is the same on every device.
+fn sort_siblings<T>(v: &mut [&T], mode: SortMode, key: impl Fn(&T) -> (&str, f64, &str)) {
+    v.sort_by(|a, b| {
+        let (an, ao, aid) = key(a);
+        let (bn, bo, bid) = key(b);
+        let order = match mode {
+            SortMode::Name => std::cmp::Ordering::Equal,
+            SortMode::Custom => ao.total_cmp(&bo),
+        };
+        order.then_with(|| by_name(an, bn)).then_with(|| aid.cmp(bid))
+    });
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Folder {
@@ -19,6 +96,9 @@ pub struct Folder {
     pub color: Option<String>,
     /// Defaults inherited by everything below this folder.
     pub defaults: Settings,
+    /// How this folder's children are ordered.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub sort: SortMode,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +159,8 @@ pub struct Tree {
     pub vault: Option<crate::VaultMeta>,
     /// Saved passwords that sync, encrypted, by object id.
     pub secrets: BTreeMap<ObjectId, crate::SyncedSecret>,
+    /// How the top level is ordered.
+    pub root_sort: SortMode,
     folders: BTreeMap<ObjectId, Folder>,
     connections: BTreeMap<ObjectId, Connection>,
 }
@@ -147,25 +229,46 @@ impl Tree {
         self.connections.values()
     }
 
-    /// Child folders of `parent` (`None` = top level), sorted by `order` then name.
+    /// How the children of `parent` (`None` = top level) are ordered. A
+    /// missing folder counts as name order.
+    pub fn sort_mode(&self, parent: Option<&str>) -> SortMode {
+        match parent {
+            None => self.root_sort,
+            Some(id) => self.folders.get(id).map(|f| f.sort).unwrap_or_default(),
+        }
+    }
+
+    /// Set how the children of `parent` (`None` = top level) are ordered.
+    /// Their custom order is kept either way, so switching back to custom
+    /// brings the arrangement back.
+    pub fn set_sort_mode(&mut self, parent: Option<&str>, mode: SortMode) -> Result<(), TreeError> {
+        match parent {
+            None => self.root_sort = mode,
+            Some(id) => self.folder_mut(id)?.sort = mode,
+        }
+        Ok(())
+    }
+
+    /// Child folders of `parent` (`None` = top level), in display order: by
+    /// name, or by `order` then name where the parent is custom-sorted.
     pub fn child_folders(&self, parent: Option<&str>) -> Vec<&Folder> {
         let mut v: Vec<_> = self
             .folders
             .values()
             .filter(|f| f.parent.as_deref() == parent)
             .collect();
-        v.sort_by(|a, b| a.order.total_cmp(&b.order).then_with(|| a.name.cmp(&b.name)));
+        sort_siblings(&mut v, self.sort_mode(parent), |f| (&f.name, f.order, &f.id));
         v
     }
 
-    /// Connections directly in `folder`, sorted by `order` then name.
+    /// Connections directly in `folder`, in display order (see [`Tree::child_folders`]).
     pub fn child_connections(&self, folder: Option<&str>) -> Vec<&Connection> {
         let mut v: Vec<_> = self
             .connections
             .values()
             .filter(|c| c.folder.as_deref() == folder)
             .collect();
-        v.sort_by(|a, b| a.order.total_cmp(&b.order).then_with(|| a.name.cmp(&b.name)));
+        sort_siblings(&mut v, self.sort_mode(folder), |c| (&c.name, c.order, &c.id));
         v
     }
 
@@ -305,6 +408,7 @@ mod tests {
             order: 0.0,
             color: None,
             defaults,
+            sort: SortMode::Name,
         }
     }
 
@@ -429,6 +533,59 @@ mod tests {
         let kids: Vec<_> = t.child_folders(Some("dc")).iter().map(|f| f.id.clone()).collect();
         assert_eq!(kids, vec!["leaf", "spine"]);
         assert_eq!(t.child_connections(Some("spine")).len(), 1);
+    }
+
+    #[test]
+    fn name_sort_ignores_order_and_case() {
+        let mut t = Tree::default();
+        for (i, name) in ["delta", "Alpha", "charlie", "Bravo"].iter().enumerate() {
+            let mut c = conn(name, None, Settings::default());
+            // Arranged backwards, to show name order ignores it.
+            c.order = -(i as f64);
+            t.add_connection(c).unwrap();
+        }
+        let names = |t: &Tree| -> Vec<String> { t.child_connections(None).iter().map(|c| c.name.clone()).collect() };
+        assert_eq!(t.sort_mode(None), SortMode::Name);
+        assert_eq!(names(&t), ["Alpha", "Bravo", "charlie", "delta"]);
+        t.set_sort_mode(None, SortMode::Custom).unwrap();
+        assert_eq!(names(&t), ["Bravo", "charlie", "Alpha", "delta"]);
+        // Switching back and forth keeps the custom arrangement.
+        t.set_sort_mode(None, SortMode::Name).unwrap();
+        t.set_sort_mode(None, SortMode::Custom).unwrap();
+        assert_eq!(names(&t), ["Bravo", "charlie", "Alpha", "delta"]);
+    }
+
+    #[test]
+    fn each_folder_has_its_own_sort_mode() {
+        let mut t = sample();
+        for (id, order) in [("b", 0.0), ("a", 1.0)] {
+            let mut f = folder(id, Some("dc"), Settings::default());
+            f.order = order;
+            t.add_folder(f).unwrap();
+        }
+        let kids = |t: &Tree| -> Vec<String> { t.child_folders(Some("dc")).iter().map(|f| f.id.clone()).collect() };
+        assert_eq!(kids(&t), ["a", "b", "spine"]);
+        t.set_sort_mode(Some("dc"), SortMode::Custom).unwrap();
+        assert_eq!(t.sort_mode(Some("dc")), SortMode::Custom);
+        assert_eq!(t.sort_mode(Some("spine")), SortMode::Name);
+        assert_eq!(t.sort_mode(None), SortMode::Name);
+        // Ties on `order` fall back to the name.
+        assert_eq!(kids(&t), ["b", "spine", "a"]);
+        assert!(t.set_sort_mode(Some("nope"), SortMode::Custom).is_err());
+    }
+
+    #[test]
+    fn name_order_counts_numbers_as_numbers() {
+        let mut names = vec!["sw10", "SW2", "sw1", "router", "sw02b", "Sw2", "sw"];
+        names.sort_by(|a, b| by_name(a, b));
+        assert_eq!(names, ["router", "sw", "sw1", "SW2", "Sw2", "sw02b", "sw10"]);
+    }
+
+    #[test]
+    fn sort_mode_round_trips_and_tolerates_unknown_values() {
+        assert_eq!(SortMode::parse(SortMode::Custom.as_str()), SortMode::Custom);
+        assert_eq!(SortMode::parse(SortMode::Name.as_str()), SortMode::Name);
+        assert_eq!(SortMode::parse("by-date"), SortMode::Name);
     }
 
     #[test]

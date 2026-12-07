@@ -130,6 +130,7 @@ pub fn apply(tree: &mut Tree, import: &Import, new_id: impl Fn() -> String) -> R
         order,
         color: None,
         defaults: Settings::default(),
+        sort: Default::default(),
     };
     tree.add_folder(folder(
         top.clone(),

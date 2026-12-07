@@ -569,7 +569,12 @@ body.is-resizing .main {
   color: var(--text-quiet);
   flex: none;
 }
+/* When a row is too narrow for both, the name wins: the endpoint gives up
+   its width first (it shrinks many times faster), and the name only starts
+   to shrink once the endpoint is gone. The full endpoint shows on hover. */
 .tree-name {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -586,8 +591,62 @@ body.is-resizing .main {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-quiet);
+  flex: 0 100000 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* How a folder orders its children. Name order (the default) only shows on
+   hover; a custom order stays visible so it's clear rows can be dragged. */
+.tree-sort {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--text-quiet);
+  cursor: pointer;
+  opacity: 0;
+}
+.tree-row .tree-sort {
+  margin-left: auto;
+}
+.tree-sort.is-custom,
+.tree-row:hover .tree-sort,
+.tree-search:hover .tree-sort,
+.tree-sort:focus-visible {
+  opacity: 1;
+}
+.tree-sort:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.tree-sort.is-custom {
+  color: var(--accent);
+}
+.tree-sort + .chg-glyph,
+.tree-sort + .chg-count,
+.tree-sort + .chg-glyph + .chg-count {
+  margin-left: 4px;
+}
+/* Rows in a custom-ordered folder: a grip on hover says they can be dragged
+   (the whole row drags, as it always has). */
+.tree-grip {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  margin-right: -6px;
+  color: var(--text-quiet);
+  opacity: 0;
+  cursor: grab;
+}
+.tree-row:hover .tree-grip {
+  opacity: 1;
 }
 
 .kind-icon {
