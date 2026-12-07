@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Security: dependency advisories reviewed.** The fuzzing tools' dependencies now match the app's, so they no longer carry the `curve25519-dalek` and `url` versions fixed in v0.5.3 and v0.5.4. The advisories still open are in libraries Linecard can't update yet, mostly through IronRDP (RDP). None of them affects the way Linecard uses those libraries. Each is now documented with its reason in `osv-scanner.toml`, set to be reviewed again by mid-2027. A yanked `pin-project-lite` is updated too.
+
 - **Crash dumps cover heap corruption on Windows.** When Windows finds Linecard's memory corrupted, it ends the program in a way that skipped the crash dump. Linecard now saves a dump for that too.
 
 ## v0.5.4 — fixes for keyboard focus, keyword highlighting, mouse side buttons and Windows updates; security update
