@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.5.5 — folder sort order, names first in a narrow tree, crash dumps for heap corruption; security review
+
 - **Connection names come first in a narrow tree.** When a row is too narrow for both, the hostname or address is cut off before the connection's name is. Hover over a cut-off address to see all of it.
 - **Choose how each folder is sorted.** Each folder has a sort icon that shows on hover: by name (the default) or a custom order. In a custom folder, drag its folders and connections into any order. The icon next to the search box does the same for the top level, and right-clicking a folder offers it too. The choice and the order are saved and sync to your other computers. Name order now ignores case and counts numbers as numbers, so `sw2` comes before `sw10`. Existing folders start sorted by name, including any you had rearranged by dragging; switch one to custom order to get that arrangement back. Computers running older versions show the custom order everywhere.
 - **Crash dumps cover heap corruption on Windows.** When Windows finds Linecard's memory corrupted, it ends the program in a way that skipped the crash dump. Linecard now saves a dump for that too.
