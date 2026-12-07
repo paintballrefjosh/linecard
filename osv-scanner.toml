@@ -1,0 +1,104 @@
+# Advisories that OSV-Scanner (and so the OpenSSF Scorecard "Vulnerabilities"
+# check) should not count against Cargo.lock. Each one is in a dependency we
+# can't update or drop yet, and none is reachable in a way that harms users.
+# Keep this in step with [advisories] in deny.toml, which cargo-deny reads.
+#
+# Each entry expires so it gets looked at again: when one runs out, check
+# whether IronRDP, russh, Tauri or keyring have released a way out, and either
+# update the dependency or extend the date with a fresh reason.
+
+# ---- heapless 0.7 via IronRDP -> sspi -> winscard -> iso7816 ----------------
+# ironrdp-connector 0.12 always enables sspi's smart-card support, which brings
+# in iso7816 0.1 and with it heapless 0.7. Fixed heapless (0.9.4) needs
+# iso7816 0.2, which winscard (0.4.1 too) doesn't use yet. iso7816 only uses
+# heapless::Vec<u8, 3>; none of these is in that type, except 0577, which needs
+# an element whose Drop panics, and u8 has no Drop.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0574"
+ignoreUntil = 2027-06-30
+reason = "heapless FindMutView (IndexMap/LinearMap) unsound; iso7816 uses only heapless::Vec<u8, 3>. Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0575"
+ignoreUntil = 2027-06-30
+reason = "heapless spsc::Queue unsound; not used by iso7816 (only heapless::Vec<u8, 3>). Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0576"
+ignoreUntil = 2027-06-30
+reason = "heapless IndexMap::truncate unsound; not used by iso7816 (only heapless::Vec<u8, 3>). Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0577"
+ignoreUntil = 2027-06-30
+reason = "heapless vec::IntoIter drop is unsound only when an element's Drop panics; iso7816 stores u8, which has no Drop. Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0578"
+ignoreUntil = 2027-06-30
+reason = "heapless SortedLinkedList::zeroize unsound; not used by iso7816 (only heapless::Vec<u8, 3>). Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0579"
+ignoreUntil = 2027-06-30
+reason = "heapless Deque TryFrom unsound; not used by iso7816 (only heapless::Vec<u8, 3>). Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0580"
+ignoreUntil = 2027-06-30
+reason = "heapless pool treiber stack race; not used by iso7816 (only heapless::Vec<u8, 3>). Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0581"
+ignoreUntil = 2027-06-30
+reason = "heapless Deque::make_contiguous unsound; not used by iso7816 (only heapless::Vec<u8, 3>). Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0582"
+ignoreUntil = 2027-06-30
+reason = "heapless IndexMap::insert at u16::MAX entries unsound; not used by iso7816 (only heapless::Vec<u8, 3>). Via IronRDP, no fixed path yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0089"
+ignoreUntil = 2027-06-30
+reason = "atomic-polyfill is unmaintained (no vulnerability); comes with heapless 0.7 via IronRDP."
+
+# ---- rsa 0.10.0-rc.18 via IronRDP (picky) and russh -------------------------
+# Both pin rsa = "=0.10.0-rc.18" (picky 7.0.0-rc.26, required exactly by
+# ironrdp-connector 0.12; and russh 0.65), so the 0.10.0 release can't be used
+# until both move. The Marvin attack needs an attacker to time many RSA
+# private-key operations; Linecard only signs its own logins (SSH key auth,
+# RDP CredSSP) that the user started, and never decrypts for others.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0071"
+ignoreUntil = 2027-06-30
+reason = "rsa Marvin timing attack; rsa pinned to 0.10.0-rc.18 by IronRDP (picky) and russh. Linecard only signs logins the user starts; not a decryption oracle."
+
+# ---- Unmaintained notices (no vulnerability) --------------------------------
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0441"
+ignoreUntil = 2027-06-30
+reason = "pin-utils is unmaintained (no vulnerability); via IronRDP -> sspi -> async-dnssd, macOS only."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-06-30
+reason = "chrono is unmaintained (no vulnerability); used directly and by russh-sftp and russh-util."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-06-30
+reason = "zvariant is unmaintained (no vulnerability); via Tauri plugins and keyring's Secret Service (Linux D-Bus)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-06-30
+reason = "zbus_names is unmaintained (no vulnerability); via Tauri plugins and keyring's Secret Service (Linux D-Bus)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-06-30
+reason = "zvariant_derive is unmaintained (no vulnerability); via Tauri plugins and keyring's Secret Service (Linux D-Bus)."
