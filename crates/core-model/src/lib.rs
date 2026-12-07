@@ -24,7 +24,7 @@ pub use kind::{ConnectionKind, Endpoint, FlowControl, Parity, SerialSettings};
 pub use secret::{SyncedSecret, VaultMeta};
 pub use settings::{Resolved, Settings, Source, NO_TAB_COLOR};
 pub use snippet::Snippet;
-pub use tree::{Connection, Folder, Tree, TreeError};
+pub use tree::{Connection, Folder, SortMode, Tree, TreeError};
 
 /// Stable identifier for any synced object (UUIDv7 string in practice).
 /// Generation lives in the app layer so this crate stays dependency-free.

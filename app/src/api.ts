@@ -28,6 +28,7 @@ import type {
   SyncState,
   SyncTransport,
   TransferProtocol,
+  SortMode,
   TreeNode,
 } from "./types";
 import { mockBackend } from "./mock";
@@ -155,6 +156,9 @@ export interface Backend {
   /** Revert one remote op; becomes a new op that syncs everywhere. */
   revert(opId: string): Promise<void>;
   moveNode(id: string, parentId: string | null, index: number): Promise<void>;
+  /** How a folder (null = the top level) orders its children. */
+  setSort(folderId: string | null, mode: SortMode): Promise<void>;
+  getRootSort(): Promise<SortMode>;
   /** Returns the new folder's id. */
   createFolder(parentId: string | null, name: string): Promise<string>;
   getConnection(id: string): Promise<ConnectionDraft>;
@@ -342,6 +346,8 @@ async function tauriBackend(): Promise<Backend> {
     ackAll: () => invoke("ack_all"),
     revert: (opId) => invoke("revert_op", { opId }),
     moveNode: (id, parentId, index) => invoke("move_node", { id, parentId, index }),
+    setSort: (folderId, mode) => invoke("set_sort", { folderId, mode }),
+    getRootSort: () => invoke<SortMode>("get_root_sort"),
     createFolder: (parentId, name) => invoke<string>("create_folder", { parentId, name }),
     getConnection: (id) => invoke<ConnectionDraft>("get_connection", { id }),
     inheritedSettings: (folderId) => invoke<Inherited>("inherited_settings", { folderId }),

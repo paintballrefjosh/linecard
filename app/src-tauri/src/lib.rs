@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use library::{now_ms, Library};
-use linecard_core_model::{Connection, ConnectionKind, Endpoint, Folder, Settings, Tree};
+use linecard_core_model::{Connection, ConnectionKind, Endpoint, Folder, Settings, SortMode, Tree};
 use linecard_core_sync::Hlc;
 use linecard_proto::{SerialSettings, Session, SshOptions, TerminalTarget};
 use linecard_vault::{SavedCredential, Secret, Vault};
@@ -97,6 +97,7 @@ fn seed_starter(tree: &mut Tree) {
         order: 0.0,
         color: None,
         defaults: Settings::default(),
+        sort: Default::default(),
     })
     .expect("starter folder");
     tree.add_connection(Connection {
@@ -144,52 +145,97 @@ fn move_node(
     index: usize,
 ) -> CmdResult<()> {
     edit(&app, &state, |tree| {
-        let parent = parent_id.as_deref();
-        let is_folder = tree.folder(&id).is_ok();
-        // The UI's index still counts the dragged item, so moving it down
-        // within its own folder lands one place too far without this.
-        let (old_parent, old_pos) = if is_folder {
-            let p = tree.folder(&id).map_err(err)?.parent.clone();
-            let pos = tree.child_folders(p.as_deref()).iter().position(|f| f.id == id);
-            (p, pos)
-        } else {
-            let p = tree.connection(&id).map_err(err)?.folder.clone();
-            let offset = tree.child_folders(p.as_deref()).len();
-            let pos = tree
-                .child_connections(p.as_deref())
-                .iter()
-                .position(|c| c.id == id)
-                .map(|i| i + offset);
-            (p, pos)
-        };
-        let index = match old_pos {
-            Some(old) if old_parent.as_deref() == parent && old < index => index - 1,
-            _ => index,
-        };
-        if is_folder {
-            tree.move_folder(&id, parent).map_err(err)?;
-        } else {
-            tree.move_connection(&id, parent).map_err(err)?;
-        }
-        // Renumber siblings of the same type so `index` is respected.
-        let mut siblings: Vec<String> = if is_folder {
-            tree.child_folders(parent).iter().map(|f| f.id.clone()).collect()
-        } else {
-            tree.child_connections(parent).iter().map(|c| c.id.clone()).collect()
-        };
-        siblings.retain(|s| s != &id);
-        // The UI index counts folders before connections.
-        let offset = if is_folder { 0 } else { tree.child_folders(parent).len() };
-        siblings.insert(index.saturating_sub(offset).min(siblings.len()), id.clone());
-        for (i, sid) in siblings.iter().enumerate() {
+        move_in_tree(tree, &id, parent_id.as_deref(), index)
+    })
+}
+
+/// Set how a folder's children (or the top level's, for `None`) are ordered.
+#[tauri::command]
+fn set_sort(app: AppHandle, state: State<AppState>, folder_id: Option<String>, mode: SortMode) -> CmdResult<()> {
+    edit(&app, &state, |tree| {
+        tree.set_sort_mode(folder_id.as_deref(), mode).map_err(err)
+    })
+}
+
+/// How the top level is ordered (folders carry their own in the tree).
+#[tauri::command]
+fn get_root_sort(state: State<AppState>) -> CmdResult<SortMode> {
+    Ok(state.lib.lock().map_err(err)?.tree().root_sort)
+}
+
+/// Move `id` into `parent` at `index`, counted the way the UI shows the
+/// folder: its folders, then its connections. In a custom-sorted folder that
+/// is where it lands; a name-sorted folder places it by name, and keeps the
+/// custom order of what's already there for when it is switched back.
+fn move_in_tree(tree: &mut Tree, id: &str, parent: Option<&str>, index: usize) -> CmdResult<()> {
+    let is_folder = tree.folder(id).is_ok();
+    // The UI's index still counts the dragged item, so moving it down
+    // within its own folder lands one place too far without this.
+    let (old_parent, old_pos) = if is_folder {
+        let p = tree.folder(id).map_err(err)?.parent.clone();
+        let pos = tree.child_folders(p.as_deref()).iter().position(|f| f.id == id);
+        (p, pos)
+    } else {
+        let p = tree.connection(id).map_err(err)?.folder.clone();
+        let offset = tree.child_folders(p.as_deref()).len();
+        let pos = tree
+            .child_connections(p.as_deref())
+            .iter()
+            .position(|c| c.id == id)
+            .map(|i| i + offset);
+        (p, pos)
+    };
+    let index = match old_pos {
+        Some(old) if old_parent.as_deref() == parent && old < index => index - 1,
+        _ => index,
+    };
+    if is_folder {
+        tree.move_folder(id, parent).map_err(err)?;
+    } else {
+        tree.move_connection(id, parent).map_err(err)?;
+    }
+    if tree.sort_mode(parent) == SortMode::Name {
+        // Position comes from the name; arriving from elsewhere goes
+        // last in the folder's custom order.
+        if old_parent.as_deref() != parent {
             if is_folder {
-                tree.folder_mut(sid).map_err(err)?.order = i as f64;
+                let order = next_order(
+                    tree.child_folders(parent)
+                        .iter()
+                        .filter(|f| f.id != id)
+                        .map(|f| f.order),
+                );
+                tree.folder_mut(id).map_err(err)?.order = order;
             } else {
-                tree.connection_mut(sid).map_err(err)?.order = i as f64;
+                let order = next_order(
+                    tree.child_connections(parent)
+                        .iter()
+                        .filter(|c| c.id != id)
+                        .map(|c| c.order),
+                );
+                tree.connection_mut(id).map_err(err)?.order = order;
             }
         }
-        Ok(())
-    })
+        return Ok(());
+    }
+    // Renumber siblings of the same type so `index` is respected.
+    let mut siblings: Vec<String> = if is_folder {
+        tree.child_folders(parent).iter().map(|f| f.id.clone()).collect()
+    } else {
+        tree.child_connections(parent).iter().map(|c| c.id.clone()).collect()
+    };
+    siblings.retain(|s| s != id);
+    // The UI index counts folders before connections.
+    let offset = if is_folder { 0 } else { tree.child_folders(parent).len() };
+    siblings.insert(index.saturating_sub(offset).min(siblings.len()), id.to_string());
+    for (i, sid) in siblings.iter().enumerate() {
+        if is_folder {
+            tree.folder_mut(sid).map_err(err)?.order = i as f64;
+        } else {
+            tree.connection_mut(sid).map_err(err)?.order = i as f64;
+        }
+    }
+    Ok(())
 }
 
 /// Sort key that places a new item after its siblings.
@@ -213,6 +259,7 @@ fn create_folder(app: AppHandle, state: State<AppState>, parent_id: Option<Strin
             order,
             color: None,
             defaults: Settings::default(),
+            sort: Default::default(),
         })
         .map_err(err)?;
         Ok(id)
@@ -1273,6 +1320,8 @@ pub fn run() {
             scripting::open_scripts_folder,
             get_tree,
             move_node,
+            set_sort,
+            get_root_sort,
             create_folder,
             get_connection,
             inherited_settings,
@@ -1386,6 +1435,105 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Folders "f1", "f2" and connections named by id in "dc", plus "x" at
+    /// the top level; every `order` reversed against the names.
+    fn sortable() -> Tree {
+        let mut t = Tree::default();
+        let folder = |id: &str, parent: Option<&str>, order: f64| Folder {
+            id: id.into(),
+            name: id.into(),
+            parent: parent.map(Into::into),
+            order,
+            color: None,
+            defaults: Settings::default(),
+            sort: SortMode::Name,
+        };
+        let conn = |id: &str, folder: Option<&str>, order: f64| Connection {
+            id: id.into(),
+            name: id.into(),
+            folder: folder.map(Into::into),
+            order,
+            kind: ConnectionKind::Ssh,
+            endpoint: Endpoint::network(ConnectionKind::Ssh, id),
+            overrides: Settings::default(),
+            notes: String::new(),
+            tags: vec![],
+            forwards: vec![],
+        };
+        t.add_folder(folder("dc", None, 0.0)).unwrap();
+        t.add_folder(folder("f1", Some("dc"), 1.0)).unwrap();
+        t.add_folder(folder("f2", Some("dc"), 0.0)).unwrap();
+        for (i, id) in ["a", "b", "c"].iter().enumerate() {
+            t.add_connection(conn(id, Some("dc"), 2.0 - i as f64)).unwrap();
+        }
+        t.add_connection(conn("x", None, 0.0)).unwrap();
+        t
+    }
+
+    fn shown(t: &Tree, parent: Option<&str>) -> Vec<String> {
+        let folders = t.child_folders(parent).into_iter().map(|f| f.id.clone());
+        folders
+            .chain(t.child_connections(parent).into_iter().map(|c| c.id.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn reorders_within_a_custom_folder() {
+        let mut t = sortable();
+        assert_eq!(shown(&t, Some("dc")), ["f1", "f2", "a", "b", "c"]);
+        t.set_sort_mode(Some("dc"), SortMode::Custom).unwrap();
+        assert_eq!(shown(&t, Some("dc")), ["f2", "f1", "c", "b", "a"]);
+        // Drag "c" (row 2) to just below "a" (index counts the dragged row).
+        move_in_tree(&mut t, "c", Some("dc"), 5).unwrap();
+        assert_eq!(shown(&t, Some("dc")), ["f2", "f1", "b", "a", "c"]);
+        // And "a" to the top of the connections.
+        move_in_tree(&mut t, "a", Some("dc"), 2).unwrap();
+        assert_eq!(shown(&t, Some("dc")), ["f2", "f1", "a", "b", "c"]);
+        move_in_tree(&mut t, "f1", Some("dc"), 0).unwrap();
+        assert_eq!(shown(&t, Some("dc")), ["f1", "f2", "a", "b", "c"]);
+        // Something dragged in from elsewhere lands where it was dropped.
+        move_in_tree(&mut t, "x", Some("dc"), 3).unwrap();
+        assert_eq!(shown(&t, Some("dc")), ["f1", "f2", "a", "x", "b", "c"]);
+    }
+
+    #[test]
+    fn a_name_sorted_folder_keeps_its_custom_order_for_later() {
+        let mut t = sortable();
+        // Dropped "first" into a name-sorted folder, it still shows by name...
+        move_in_tree(&mut t, "x", Some("dc"), 2).unwrap();
+        assert_eq!(shown(&t, Some("dc")), ["f1", "f2", "a", "b", "c", "x"]);
+        // ...and joins the end of the custom order, which was left alone.
+        t.set_sort_mode(Some("dc"), SortMode::Custom).unwrap();
+        assert_eq!(shown(&t, Some("dc")), ["f2", "f1", "c", "b", "a", "x"]);
+        // Dragging within a name-sorted folder changes nothing.
+        t.set_sort_mode(Some("dc"), SortMode::Name).unwrap();
+        let before = t.clone();
+        move_in_tree(&mut t, "a", Some("dc"), 5).unwrap();
+        assert_eq!(t.connection("a"), before.connection("a"));
+        assert_eq!(t.connection("c"), before.connection("c"));
+    }
+
+    #[test]
+    fn the_top_level_has_its_own_sort_mode() {
+        let mut t = sortable();
+        t.add_folder(Folder {
+            id: "aa".into(),
+            name: "aa".into(),
+            parent: None,
+            order: 5.0,
+            color: None,
+            defaults: Settings::default(),
+            sort: SortMode::Name,
+        })
+        .unwrap();
+        assert_eq!(shown(&t, None), ["aa", "dc", "x"]);
+        t.set_sort_mode(None, SortMode::Custom).unwrap();
+        assert_eq!(shown(&t, None), ["dc", "aa", "x"]);
+        move_in_tree(&mut t, "aa", None, 0).unwrap();
+        assert_eq!(shown(&t, None), ["aa", "dc", "x"]);
+        assert_eq!(t.sort_mode(Some("dc")), SortMode::Name, "folders keep their own mode");
+    }
 
     #[test]
     fn bytes_come_raw_or_as_the_fallback_channel_sends_them() {
@@ -1572,6 +1720,7 @@ mod tests {
                 jump_host: Some("bastion".into()),
                 ..Default::default()
             },
+            sort: Default::default(),
         })
         .unwrap();
         tree.add_connection(ssh("bastion", Some("dc"), None)).unwrap();

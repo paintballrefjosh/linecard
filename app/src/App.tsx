@@ -24,6 +24,7 @@ import type {
   Launch,
   LayoutId,
   LocalShell,
+  SortMode,
   SyncState,
   TreeNode,
 } from "./types";
@@ -118,6 +119,8 @@ export default function App() {
   const update = useUpdater();
   const [backend, setBackend] = useState<Backend | null>(null);
   const [tree, setTree] = useState<TreeNode[]>([]);
+  /** How the top level of the tree is ordered (folders carry their own). */
+  const [rootSort, setRootSort] = useState<SortMode>("name");
   const [devices, setDevices] = useState<Device[]>([]);
   const [sync, setSync] = useState<SyncState>({ state: "off" });
   const [version, setVersion] = useState("");
@@ -279,9 +282,10 @@ export default function App() {
       try {
         do {
           r.again = false;
-          const [t, h] = await Promise.all([b.getTree(), b.getHighlight(), refreshSync(b)]);
+          const [t, h, s] = await Promise.all([b.getTree(), b.getHighlight(), b.getRootSort(), refreshSync(b)]);
           highlightStore.set(h);
           setTree(t);
+          setRootSort(s);
         } while (r.again);
       } finally {
         r.running = false;
@@ -606,6 +610,8 @@ export default function App() {
               onAckAll={() => backend.ackAll()}
               onRevert={(op) => backend.revert(op)}
               onMove={(id, parent, index) => backend.moveNode(id, parent, index)}
+              rootSort={rootSort}
+              onSort={(folderId, mode) => backend.setSort(folderId, mode)}
               closedFolders={prefs.closedFolders}
               onClosedFolders={(closedFolders) => prefsValue.update({ closedFolders })}
             />

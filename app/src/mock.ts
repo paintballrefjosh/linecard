@@ -23,6 +23,8 @@ import type {
 import { SCROLLBACK_DEFAULT, SCROLLBACK_MAX, SCROLLBACK_MIN } from "./types";
 import { defaultRules, type HighlightProfile } from "./highlight";
 import { inheritTabColors } from "./tabColor";
+import { moveNode as moveInTree, sortTree } from "./treeSort";
+import type { SortMode } from "./types";
 
 const min = 60_000;
 const now = () => Date.now();
@@ -115,6 +117,7 @@ function find(nodes: TreeNode[], id: string): { node: TreeNode; siblings: TreeNo
 
 export function mockBackend(): Backend {
   let tree = seed();
+  let rootSort: SortMode = "name";
   const shares = new Map<string, RdpShare>();
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((l) => l());
@@ -300,7 +303,8 @@ export function mockBackend(): Backend {
     appVersion: async () => "0.5.4-dev",
     // Connection nodes here hold their own color and folders' are in their
     // settings; what's handed out has the inherited ones filled in.
-    getTree: async () => structuredClone(inheritTabColors(tree, ownTabColor)),
+    // `tree` holds the custom order; what's handed out is sorted for display.
+    getTree: async () => structuredClone(inheritTabColors(sortTree(tree, rootSort), ownTabColor)),
     getDevices: async () => devices,
     getSyncState: async () =>
       syncConfig
@@ -409,14 +413,18 @@ export function mockBackend(): Backend {
       emit();
     },
     async moveNode(id, parentId, index) {
-      const hit = find(tree, id);
-      if (!hit) return;
-      hit.siblings.splice(hit.siblings.indexOf(hit.node), 1);
-      const target = parentId ? find(tree, parentId) : null;
-      const list = target?.node.type === "folder" ? target.node.children : tree;
-      list.splice(index, 0, hit.node);
+      tree = moveInTree(tree, rootSort, id, parentId, index);
       emit();
     },
+    async setSort(folderId, mode) {
+      if (folderId === null) rootSort = mode;
+      else {
+        const hit = find(tree, folderId);
+        if (hit?.node.type === "folder") hit.node.sort = mode;
+      }
+      emit();
+    },
+    getRootSort: async () => rootSort,
     async createFolder(parentId, name) {
       const id = newId();
       childrenOf(parentId).push({ type: "folder", id, name: name.trim(), children: [] });

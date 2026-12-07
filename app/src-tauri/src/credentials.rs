@@ -173,6 +173,7 @@ mod tests {
                 credential_id: Some("c1".into()),
                 ..Default::default()
             },
+            sort: Default::default(),
         })
         .unwrap();
         for (id, own) in [("a", None), ("b", Some("c1"))] {

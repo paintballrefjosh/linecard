@@ -264,6 +264,7 @@ mod tests {
                     highlight_rules: Some("cisco".into()),
                     ..Default::default()
                 },
+                sort: Default::default(),
             })
             .map_err(err)?;
             t.add_connection(Connection {

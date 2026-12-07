@@ -32,10 +32,15 @@ export interface PendingChange {
   entries: ChangeEntry[];
 }
 
+/** How a folder orders its children: by name, or as the user dragged them. */
+export type SortMode = "name" | "custom";
+
 export interface FolderNode {
   type: "folder";
   id: string;
   name: string;
+  /** Missing in data from before sort modes existed: by name. */
+  sort?: SortMode;
   color?: string;
   /** The color to draw, own or inherited from a folder above. */
   tabColor?: string;

@@ -282,6 +282,7 @@ mod tests {
             order: 0.0,
             color: None,
             defaults: Settings::default(),
+            sort: Default::default(),
         };
         t.add_folder(folder("dc1", "DC1 Fort Worth", None)).unwrap();
         t.add_folder(folder("spine", "Spine", Some("dc1"))).unwrap();

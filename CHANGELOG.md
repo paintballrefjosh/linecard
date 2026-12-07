@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Connection names come first in a narrow tree.** When a row is too narrow for both, the hostname or address is cut off before the connection's name is. Hover over a cut-off address to see all of it.
+- **Choose how each folder is sorted.** Each folder has a sort icon that shows on hover: by name (the default) or a custom order. In a custom folder, drag its folders and connections into any order. The icon next to the search box does the same for the top level, and right-clicking a folder offers it too. The choice and the order are saved and sync to your other computers. Name order now ignores case and counts numbers as numbers, so `sw2` comes before `sw10`. Existing folders start sorted by name, including any you had rearranged by dragging; switch one to custom order to get that arrangement back. Computers running older versions show the custom order everywhere.
+
 ## v0.5.4 — fixes for keyboard focus, keyword highlighting, mouse side buttons and Windows updates; security update
 
 - **Fixed: a newly opened connection didn't get the keyboard.** Double-clicking a connection opened its tab but left focus on the connection list. Typing now goes to the new session, including one that is still connecting, however you opened it.
