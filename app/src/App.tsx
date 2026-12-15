@@ -13,6 +13,7 @@ import {
   Sun,
 } from "lucide-react";
 import { getBackend, isTauri, type Backend } from "./api";
+import { hideSplash } from "./splash";
 import { useTheme, type ThemePref } from "./theme";
 import { useUpdater } from "./updater";
 import { PrefsContext, defaultPrefs, withDefaults, type Preferences } from "./prefs";
@@ -201,6 +202,10 @@ export default function App() {
   };
   /** The tree waits for preferences so folders open as they were left. */
   const [prefsReady, setPrefsReady] = useState(false);
+  // The splash from index.html stays until preferences have loaded.
+  useEffect(() => {
+    if (prefsReady) hideSplash();
+  }, [prefsReady]);
   const [folderSettings, setFolderSettings] = useState<{ id: string; parentId: string | null } | null>(null);
 
   /** Newest first, kept per computer for the command palette. */

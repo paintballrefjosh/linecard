@@ -1255,6 +1255,54 @@ fn session_close(state: State<AppState>, session_id: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// Startup progress: `None` while the library and sync engine are opening.
+struct Boot(tokio::sync::watch::Sender<Option<Result<(), String>>>);
+
+impl Default for Boot {
+    fn default() -> Self {
+        Boot(tokio::sync::watch::channel(None).0)
+    }
+}
+
+/// Waits until startup has finished, so the page can show a splash first.
+#[tauri::command]
+async fn app_ready(boot: State<'_, Boot>) -> Result<(), String> {
+    let mut rx = boot.0.subscribe();
+    let done = rx.wait_for(|r| r.is_some()).await.map_err(|e| e.to_string())?;
+    done.clone().unwrap_or(Ok(()))
+}
+
+/// The work that used to run in `setup`, now on its own thread.
+fn boot(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    // LINECARD_DATA_DIR runs a separate profile (e.g. a second
+    // "computer" for trying sync on one machine).
+    let data = match std::env::var_os("LINECARD_DATA_DIR") {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => app.path().app_data_dir()?,
+    };
+    debuglog::init(&data, &app.package_info().version.to_string());
+    crash::init(&data);
+    let mut lib = Library::open(&data.join("library.db"), seed_starter)
+        .map_err(|e| format!("could not open the connection library: {e}"))?;
+    highlight::migrate(&mut lib, PREFERENCES_KEY)?;
+    // Secrets live in the OS keychain; this file only lists what's saved.
+    let vault = Arc::new(Vault::keychain(data.join("credentials.json")));
+    app.manage(AppState {
+        lib: Mutex::new(lib),
+        sessions: Mutex::new(HashMap::new()),
+        gfx: Mutex::new(HashMap::new()),
+        sftp: Mutex::new(HashMap::new()),
+        ssh: ssh_options(app, vault.clone()),
+        vault,
+        log_dir: default_log_dir(app),
+        data_dir: data.clone(),
+        sync: sync::SyncEngine::default(),
+        scripting: scripting::Scripting::default(),
+    });
+    sync::SyncEngine::start(app);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default();
@@ -1274,39 +1322,26 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(Boot::default())
         .setup(|app| {
-            // LINECARD_DATA_DIR runs a separate profile (e.g. a second
-            // "computer" for trying sync on one machine).
-            let data = match std::env::var_os("LINECARD_DATA_DIR") {
-                Some(dir) => std::path::PathBuf::from(dir),
-                None => app.path().app_data_dir()?,
-            };
-            debuglog::init(&data, &app.package_info().version.to_string());
-            crash::init(&data);
-            let mut lib = Library::open(&data.join("library.db"), seed_starter)
-                .map_err(|e| format!("could not open the connection library: {e}"))?;
-            highlight::migrate(&mut lib, PREFERENCES_KEY)?;
-            // Secrets live in the OS keychain; this file only lists what's saved.
-            let vault = Arc::new(Vault::keychain(data.join("credentials.json")));
-            app.manage(AppState {
-                lib: Mutex::new(lib),
-                sessions: Mutex::new(HashMap::new()),
-                gfx: Mutex::new(HashMap::new()),
-                sftp: Mutex::new(HashMap::new()),
-                ssh: ssh_options(app.handle(), vault.clone()),
-                vault,
-                log_dir: default_log_dir(app.handle()),
-                data_dir: data.clone(),
-                sync: sync::SyncEngine::default(),
-                scripting: scripting::Scripting::default(),
-            });
-            sync::SyncEngine::start(app.handle());
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title("Linecard");
-            }
+            // Opening the library, the keychain and the sync engine can take
+            // a while; doing it here would keep the window from handling
+            // messages ("Not Responding") until it finished. The page shows a
+            // splash and waits for `app_ready` instead.
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("startup".into())
+                .spawn(move || {
+                    let result = boot(&handle).map_err(|e| e.to_string());
+                    if let Err(e) = &result {
+                        debuglog::write("startup", e);
+                    }
+                    handle.state::<Boot>().0.send_replace(Some(result));
+                })?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_ready,
             scripting::script_status,
             scripting::script_list,
             scripting::script_new,
