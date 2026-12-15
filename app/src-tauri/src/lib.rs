@@ -1329,15 +1329,13 @@ pub fn run() {
             // messages ("Not Responding") until it finished. The page shows a
             // splash and waits for `app_ready` instead.
             let handle = app.handle().clone();
-            std::thread::Builder::new()
-                .name("startup".into())
-                .spawn(move || {
-                    let result = boot(&handle).map_err(|e| e.to_string());
-                    if let Err(e) = &result {
-                        debuglog::write("startup", e);
-                    }
-                    handle.state::<Boot>().0.send_replace(Some(result));
-                })?;
+            std::thread::Builder::new().name("startup".into()).spawn(move || {
+                let result = boot(&handle).map_err(|e| e.to_string());
+                if let Err(e) = &result {
+                    debuglog::write("startup", e);
+                }
+                handle.state::<Boot>().0.send_replace(Some(result));
+            })?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
