@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Security: dependencies updated.** `serde_json` 1.0.157 and `p521`/`ecdsa` 0.14.1/0.17.1 fix advisories published after v0.5.6 (RUSTSEC-2026-0649, -0650, -0659, -0662, -0675).
+
+## v0.5.6 — faster RDP screen redraw
+
+- **RDP screens redraw faster, especially on Windows 7 and Server 2008 R2.** These send a large change, such as minimizing or maximizing a window, as hundreds of small tiles, which were drawn one at a time. They are now gathered and drawn together. This also fixes typing in other tabs lagging while such a computer was open.
+
 ## v0.5.5 — folder sort order, names first in a narrow tree, crash dumps for heap corruption; security review
 
 - **Connection names come first in a narrow tree.** When a row is too narrow for both, the hostname or address is cut off before the connection's name is. Hover over a cut-off address to see all of it.

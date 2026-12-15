@@ -26,7 +26,7 @@ use ironrdp_core::{impl_as_any, WriteBuf};
 use ironrdp_displaycontrol::client::DisplayControlClient;
 use ironrdp_displaycontrol::pdu::MonitorLayoutEntry;
 use ironrdp_graphics::image_processing::PixelFormat;
-use ironrdp_pdu::geometry::InclusiveRectangle;
+use ironrdp_pdu::geometry::{InclusiveRectangle, Rectangle as _};
 use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp_pdu::input::mouse::PointerFlags;
 use ironrdp_pdu::input::mouse_x::PointerXFlags;
@@ -42,6 +42,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::time::Instant;
 
 use crate::gfx::{self, scancode, Buttons, CursorShape, GfxEvent, GfxSession, GfxSink, MAX_CURSOR};
 use crate::ssh::{JumpChain, SharedReplies};
@@ -839,6 +840,45 @@ fn pointer_shape(p: &ironrdp_graphics::pointer::DecodedPointer) -> CursorShape {
     }
 }
 
+// ---- gathering screen changes -----------------------------------------------------------
+
+/// How long screen changes are gathered before they're drawn. Kept short so
+/// typing still echoes at once (Windows timers round it up to about 16 ms).
+const FRAME_INTERVAL: Duration = Duration::from_millis(10);
+/// Unchanged pixels worth sending to draw two areas as one.
+const MERGE_SLACK: u32 = 64 * 64;
+
+/// The parts of the screen changed since it was last drawn. Older hosts
+/// (Windows 7) repaint as hundreds of 64×64 tiles, and every frame sent costs
+/// the window a round trip, so neighboring tiles are joined first.
+#[derive(Default)]
+struct Damage {
+    areas: Vec<InclusiveRectangle>,
+    /// When what's gathered is to be drawn; `None` with nothing gathered.
+    due: Option<Instant>,
+}
+
+impl Damage {
+    fn add(&mut self, mut new: InclusiveRectangle) {
+        let size = |r: &InclusiveRectangle| u32::from(r.width()) * u32::from(r.height());
+        self.due.get_or_insert_with(|| Instant::now() + FRAME_INTERVAL);
+        // Joining can bring the result next to another area, so look again.
+        while let Some(i) = self
+            .areas
+            .iter()
+            .position(|a| size(&a.union(&new)) <= size(a) + size(&new) + MERGE_SLACK)
+        {
+            new = self.areas.swap_remove(i).union(&new);
+        }
+        self.areas.push(new);
+    }
+
+    fn take(&mut self) -> Vec<InclusiveRectangle> {
+        self.due = None;
+        std::mem::take(&mut self.areas)
+    }
+}
+
 // ---- clipboard (text only) ---------------------------------------------------------
 
 /// What the clipboard channel's callbacks ask the session loop to do; they
@@ -1036,9 +1076,13 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
     });
 
     let mut local_text: Option<String> = None;
+    let mut damage = Damage::default();
 
     loop {
         let outputs = tokio::select! {
+            _ = tokio::time::sleep_until(damage.due.unwrap_or_else(Instant::now)), if damage.due.is_some() => {
+                Vec::new() // drawn below
+            }
             frame = reader.read_pdu() => {
                 let (action, payload) = frame?;
                 stage.process(&mut image, action, &payload, None).map_err(err)?
@@ -1085,16 +1129,7 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
                         writer.write_all(&frame).await?
                     }
                 }
-                ActiveStageOutput::GraphicsUpdate(region) => {
-                    let (x, y, width, height, rgba) = rgba_rect(&image, &region);
-                    (ui.emit)(GfxEvent::Frame {
-                        x,
-                        y,
-                        width,
-                        height,
-                        rgba,
-                    });
-                }
+                ActiveStageOutput::GraphicsUpdate(region) => damage.add(region),
                 ActiveStageOutput::PointerBitmap(p) => (ui.emit)(GfxEvent::Cursor(pointer_shape(&p))),
                 ActiveStageOutput::PointerDefault => (ui.emit)(GfxEvent::Cursor(CursorShape::Default)),
                 ActiveStageOutput::PointerHidden => (ui.emit)(GfxEvent::Cursor(CursorShape::Hidden)),
@@ -1119,6 +1154,7 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
                         } = activation.connection_activation_state()
                         {
                             input_flags = server_input;
+                            damage.take(); // areas of the old screen
                             image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
                             stage.set_fastpath_processor(
                                 fast_path::ProcessorBuilder {
@@ -1147,6 +1183,19 @@ async fn session(result: ConnectionResult, framed: Upgraded, host: &str, ui: &mu
                     };
                 }
                 _ => {} // pointer shapes, auto-detect, multitransport: not used
+            }
+        }
+        // Checked here too: a busy server may never leave the timer a turn.
+        if damage.due.is_some_and(|due| Instant::now() >= due) {
+            for region in damage.take() {
+                let (x, y, width, height, rgba) = rgba_rect(&image, &region);
+                (ui.emit)(GfxEvent::Frame {
+                    x,
+                    y,
+                    width,
+                    height,
+                    rgba,
+                });
             }
         }
     }
@@ -1265,6 +1314,36 @@ mod tests {
             CursorShape::Default,
             "too big for a browser cursor"
         );
+    }
+
+    fn area(left: u16, top: u16, width: u16, height: u16) -> InclusiveRectangle {
+        InclusiveRectangle {
+            left,
+            top,
+            right: left + width - 1,
+            bottom: top + height - 1,
+        }
+    }
+
+    #[test]
+    fn a_tiled_repaint_is_drawn_as_one_area() {
+        let mut damage = Damage::default();
+        // A 1920×1080 screen as Windows 7 sends it: rows of 64×64 tiles.
+        for top in (0..1080).step_by(64) {
+            for left in (0..1920).step_by(64) {
+                damage.add(area(left, top, 64, 64.min(1080 - top)));
+            }
+        }
+        assert_eq!(damage.take(), [area(0, 0, 1920, 1080)]);
+        assert!(damage.due.is_none() && damage.take().is_empty());
+    }
+
+    #[test]
+    fn changes_far_apart_are_drawn_separately() {
+        let mut damage = Damage::default();
+        damage.add(area(0, 0, 64, 64));
+        damage.add(area(1800, 1000, 64, 64));
+        assert_eq!(damage.take().len(), 2);
     }
 
     #[test]
