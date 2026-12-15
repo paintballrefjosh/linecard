@@ -1,3 +1,4 @@
+import { splashError } from "./splash";
 import type {
   ConnectionDraft,
   ConnectionNode,
@@ -288,6 +289,13 @@ const encoder = new TextEncoder();
 
 async function tauriBackend(): Promise<Backend> {
   const { invoke, Channel } = await import("@tauri-apps/api/core");
+  // The app opens its library behind the page's splash; nothing else can be asked until it is done.
+  try {
+    await invoke("app_ready");
+  } catch (e) {
+    splashError(String(e));
+    throw e;
+  }
   const { listen } = await import("@tauri-apps/api/event");
   const { getVersion } = await import("@tauri-apps/api/app");
   const clipboard = import("@tauri-apps/plugin-clipboard-manager");

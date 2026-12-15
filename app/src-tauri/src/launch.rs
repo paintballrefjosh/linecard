@@ -200,15 +200,31 @@ pub fn second_instance(app: &AppHandle, argv: Vec<String>, cwd: &str) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
-    let state = app.state::<AppState>();
-    let launch = match state.lib.lock() {
-        Ok(lib) => parse(argv.get(1..).unwrap_or_default(), lib.tree())
-            .map(|l| resolve_script(l, std::path::Path::new(cwd), &state.data_dir.join("scripts"))),
-        Err(_) => None,
-    };
-    if let Some(l) = launch {
-        let _ = app.emit("launch", l);
-    }
+    // A second launch while this one is still starting waits for it, off
+    // the event loop so the window keeps responding.
+    let app = app.clone();
+    let cwd = cwd.to_string();
+    std::thread::spawn(move || {
+        let mut waited = 0;
+        let state = loop {
+            if let Some(s) = app.try_state::<AppState>() {
+                break s;
+            }
+            if waited >= 600 {
+                return;
+            }
+            waited += 1;
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let launch = match state.lib.lock() {
+            Ok(lib) => parse(argv.get(1..).unwrap_or_default(), lib.tree())
+                .map(|l| resolve_script(l, std::path::Path::new(&cwd), &state.data_dir.join("scripts"))),
+            Err(_) => None,
+        };
+        if let Some(l) = launch {
+            let _ = app.emit("launch", l);
+        }
+    });
 }
 
 // ---- OS integration (see system.rs) ----------------------------------------------

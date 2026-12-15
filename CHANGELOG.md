@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.5.7 — no more "Not Responding" at startup
+
+- **Linecard no longer shows "Not Responding" while it starts.** The window opens straight to a "Loading Linecard" screen with the version number, in your light or dark theme, while the connection library and sync open in the background. The normal window replaces it as soon as it is ready; if the library can't be opened, the screen says so.
 - **Security: dependencies updated.** `serde_json` 1.0.157 and `p521`/`ecdsa` 0.14.1/0.17.1 fix advisories published after v0.5.6 (RUSTSEC-2026-0649, -0650, -0659, -0662, -0675).
 
 ## v0.5.6 — faster RDP screen redraw
