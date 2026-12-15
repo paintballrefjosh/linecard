@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.5.6 — faster RDP screen redraw
+
+- **RDP screens redraw faster, especially on Windows 7 and Server 2008 R2.** These send a large change, such as minimizing or maximizing a window, as hundreds of small tiles, which were drawn one at a time. They are now gathered and drawn together. This also fixes typing in other tabs lagging while such a computer was open.
+
 ## v0.5.5 — folder sort order, names first in a narrow tree, crash dumps for heap corruption; security review
 
 - **Connection names come first in a narrow tree.** When a row is too narrow for both, the hostname or address is cut off before the connection's name is. Hover over a cut-off address to see all of it.
