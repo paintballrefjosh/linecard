@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Security: dependencies updated.** `serde_json` 1.0.157 and `p521`/`ecdsa` 0.14.1/0.17.1 fix advisories published after v0.5.6 (RUSTSEC-2026-0649, -0650, -0659, -0662, -0675).
+
 ## v0.5.6 — faster RDP screen redraw
 
 - **RDP screens redraw faster, especially on Windows 7 and Server 2008 R2.** These send a large change, such as minimizing or maximizing a window, as hundreds of small tiles, which were drawn one at a time. They are now gathered and drawn together. This also fixes typing in other tabs lagging while such a computer was open.
