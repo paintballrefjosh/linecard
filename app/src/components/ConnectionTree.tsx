@@ -510,7 +510,10 @@ export function ConnectionTree({
   };
 
   // Enter connects (arborist would rename), F2 renames, Delete asks first.
-  const onKeyDownCapture = (e: KeyboardEvent) => {
+  const onKeyDownCapture = (e: KeyboardEvent<HTMLElement>) => {
+    // Keys that move the focused row (arrows, paging, type-ahead) show its ring.
+    const typed = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (typed || /^(Arrow|Page|Home$|End$)/.test(e.key)) e.currentTarget.dataset.keyNav = "";
     const t = treeApi.current;
     const n = t?.focusedNode;
     if (!t || !n || t.isEditing || (e.target as Element).closest("input")) return;
@@ -611,6 +614,7 @@ export function ConnectionTree({
           onDrop={() => setDropParent(undefined)}
           onDragEnd={() => setDropParent(undefined)}
           onKeyDownCapture={onKeyDownCapture}
+          onMouseDownCapture={(e) => delete e.currentTarget.dataset.keyNav}
           onContextMenu={(e) => {
             // Rows handle their own menu; this is the empty space below them.
             e.preventDefault();
