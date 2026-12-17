@@ -542,8 +542,30 @@ body.is-resizing .main {
   min-width: 0 !important;
 }
 
+/* The focused row gets a ring only while moving with the keyboard. The browser's
+   own :focus-visible also turns on when Shift is merely pressed, drawing lines
+   around a row during Shift-click selection. */
+.tree-box [role="treeitem"]:focus-visible {
+  outline: none;
+}
+.tree-box[data-key-nav] [role="treeitem"]:focus > .tree-row {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Adjacent selected rows join into one block. */
+.tree-box [aria-selected="true"] + [aria-selected="true"] > .tree-row {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.tree-box [aria-selected="true"]:has(+ [aria-selected="true"]) > .tree-row {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .tree-row {
   display: flex;
+  /* Fill the row's slot, so highlights have no gap between them. */
+  height: 100%;
   align-items: center;
   gap: 6px;
   padding-right: 10px;
