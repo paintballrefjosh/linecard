@@ -2035,6 +2035,31 @@ kbd {
 
 /* ---- file transfer --------------------------------------------------------- */
 
+.jump-bottom {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 13px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-main);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  font: 12px/1.4 var(--font-ui);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.jump-bottom:hover {
+  background: var(--bg-hover);
+}
+/* Clear of the transfer bar, which fills the bottom of the pane. */
+.jump-bottom.above-transfer {
+  bottom: 70px;
+}
 .transfer-bar {
   position: absolute;
   left: 12px;

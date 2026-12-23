@@ -18,6 +18,7 @@ import type {
   TransferProtocol,
 } from "../types";
 import {
+  ArrowDown,
   ArrowLeftRight,
   Radio,
   ClipboardPaste,
@@ -156,6 +157,8 @@ export function TerminalView({ panelId, active, conn, theme, onStatus, onTitle, 
   /** Multi-line text waiting for the user to confirm the paste. */
   const [pending, setPending] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Scrolled back into history, away from the latest output. */
+  const [scrolledUp, setScrolledUp] = useState(false);
   const [transfer, setTransfer] = useState<TransferEvent | null>(null);
   /** This session's port forwards (SSH). */
   const [forwards, setForwards] = useState<ForwardState[]>([]);
@@ -290,6 +293,10 @@ export function TerminalView({ panelId, active, conn, theme, onStatus, onTitle, 
     }
     fit.fit();
     term.current = t;
+    // Scrolling reports at once; clearing and switching screens show up when drawn.
+    const checkScroll = () => setScrolledUp(t.buffer.active.viewportY < t.buffer.active.baseY);
+    t.onScroll(checkScroll);
+    t.onRender(checkScroll);
     // The session's own title (OSC 0/2): shells set "user@host: ~/dir", and
     // tools like Claude Code set what they're doing. The terminal reads it from
     // the output stream, so this works for every protocol.
@@ -568,6 +575,17 @@ export function TerminalView({ panelId, active, conn, theme, onStatus, onTitle, 
             </ul>
           )}
         </div>
+      )}
+      {scrolledUp && (
+        <button
+          className={`jump-bottom ${transfer ? "above-transfer" : ""}`}
+          onClick={() => {
+            term.current?.scrollToBottom();
+            term.current?.focus();
+          }}
+        >
+          <ArrowDown size={13} /> Jump to bottom
+        </button>
       )}
       {transfer && (
         <div className="transfer-bar" role="status" aria-live="polite">

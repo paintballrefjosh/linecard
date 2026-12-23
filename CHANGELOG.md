@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Jump to bottom.** Scroll back in a terminal and a button appears at the bottom center; click it to return to the latest output.
+- **Fixed: the terminal's scrollbar was invisible.** Since v0.5.7 the scrollbar's handle had no color of its own. It is back, and easier to see than before.
+
 ## v0.5.7 — no more "Not Responding" at startup
 
 - **Linecard no longer shows "Not Responding" while it starts.** The window opens straight to a "Loading Linecard" screen with the version number, in your light or dark theme, while the connection library and sync open in the background. The normal window replaces it as soon as it is ready; if the library can't be opened, the screen says so.
