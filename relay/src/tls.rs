@@ -110,7 +110,11 @@ impl ResolvesServerCert for Reloading {
 /// A TLS acceptor serving the certificate in `files`, checking for new ones every `every`.
 pub fn acceptor(cert: &Path, key: &Path) -> io::Result<TlsAcceptor> {
     let resolver = Reloading::new(cert, key)?;
-    let mut config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    // ring rather than aws-lc-rs, which needs CMake and NASM to build. rustls
+    // deprecates it for lacking post-quantum key exchange, not for a flaw.
+    #[allow(deprecated)]
+    let provider = Arc::new(ring::default_provider());
+    let mut config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(bad)?
         .with_no_client_auth()
@@ -203,7 +207,9 @@ mod tests {
     async fn get(addr: SocketAddr, trusted: &[u8]) -> io::Result<(String, Vec<u8>)> {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(CertificateDer::from(trusted.to_vec())).unwrap();
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        #[allow(deprecated)]
+        let provider = Arc::new(ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)

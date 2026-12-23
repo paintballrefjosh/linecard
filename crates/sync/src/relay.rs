@@ -40,6 +40,9 @@ const WS_RETRY_BROKEN: Duration = Duration::from_secs(20);
 const WS_WAIT: Duration = Duration::from_secs(55);
 
 fn tls_config() -> Result<Arc<rustls::ClientConfig>, SyncError> {
+    // ring rather than aws-lc-rs, which needs CMake and NASM to build. rustls
+    // deprecates it for lacking post-quantum key exchange, not for a flaw.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier =
         rustls_platform_verifier::Verifier::new(provider.clone()).map_err(|e| SyncError::Relay(e.to_string()))?;
