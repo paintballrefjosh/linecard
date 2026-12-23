@@ -30,6 +30,10 @@ updates:
     open-pull-requests-limit: 5
     schedule:
       interval: weekly
+    groups:
+      # Its init and analyze steps fail unless both are the same version.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
   - package-ecosystem: docker
     directory: /relay
     open-pull-requests-limit: 5
