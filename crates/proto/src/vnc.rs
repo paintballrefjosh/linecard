@@ -370,6 +370,9 @@ async fn vencrypt(
         return Err(fail("the server refused that VeNCrypt login"));
     }
 
+    // ring rather than aws-lc-rs, which needs CMake and NASM to build. rustls
+    // deprecates it for lacking post-quantum key exchange, not for a flaw.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
