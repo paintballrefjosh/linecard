@@ -195,3 +195,8 @@ jobs:
           docker compose exec -T relay linecard-relay stats
           docker compose exec -T relay linecard-relay backup /backups/
           docker compose down -v
+      - name: What holds the ports, if that failed
+        if: failure()
+        run: |
+          sudo ss -tunap "( sport = :80 or sport = :443 )"
+          docker ps -a
