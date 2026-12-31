@@ -415,6 +415,18 @@ impl client::Handler for Client {
 /// the server offers nothing better.
 fn preferred() -> Preferred {
     let mut kex_order = Preferred::DEFAULT.kex.to_vec();
+    // russh's defaults have no DH groups above 14; some hardened servers offer only those.
+    let big_groups = [
+        kex::DH_G18_SHA512,
+        kex::DH_G17_SHA512,
+        kex::DH_G16_SHA512,
+        kex::DH_G15_SHA512,
+    ];
+    let at = kex_order
+        .iter()
+        .position(|k| *k == kex::DH_G14_SHA256)
+        .unwrap_or(kex_order.len());
+    kex_order.splice(at..at, big_groups);
     // group1 and 3des-cbc are all that many Catalyst 2960/3560/3750 IOS 12.2
     // releases speak. group14 goes before group exchange: those switches
     // offer both, and hang up when asked for a group they don't have.
@@ -448,18 +460,17 @@ async fn until_closed(cmds: &mut UnboundedReceiver<Cmd>) {
 }
 
 fn config_for(t: &TerminalTarget) -> Arc<client::Config> {
-    Arc::new(client::Config {
-        preferred: preferred(),
-        keepalive_interval: t
-            .keepalive_secs
-            .filter(|s| *s > 0)
-            .map(|s| Duration::from_secs(s.into())),
-        keepalive_max: 3,
-        inactivity_timeout: None,
-        nodelay: true,
-        gex: gex_params(),
-        ..Default::default()
-    })
+    let mut config = client::Config::default();
+    config.preferred = preferred();
+    config.keepalive_interval = t
+        .keepalive_secs
+        .filter(|s| *s > 0)
+        .map(|s| Duration::from_secs(s.into()));
+    config.keepalive_max = 3;
+    config.inactivity_timeout = None;
+    config.nodelay = true;
+    config.gex = gex_params();
+    Arc::new(config)
 }
 
 /// Group exchange asks for a 2048-bit group, taking up to 8192. russh's

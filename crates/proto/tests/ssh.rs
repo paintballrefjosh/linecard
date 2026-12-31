@@ -275,14 +275,13 @@ async fn start_server_with(mode: Mode, preferred: Preferred) -> u16 {
         Mode::KeyOrPassword(true) => Some(PublicKey::from_openssh(USER_PUBLIC).unwrap()),
         _ => None,
     };
-    let config = Arc::new(server::Config {
-        keys: vec![PrivateKey::from_openssh(HOST_KEY).unwrap()],
-        methods: MethodSet::from(methods),
-        auth_rejection_time: Duration::from_millis(5),
-        auth_rejection_time_initial: Some(Duration::ZERO),
-        preferred,
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![PrivateKey::from_openssh(HOST_KEY).unwrap()];
+    config.methods = MethodSet::from(methods);
+    config.auth_rejection_time = Duration::from_millis(5);
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    config.preferred = preferred;
+    let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -565,6 +564,33 @@ async fn old_cisco_switches_connect() {
         c.password("secret");
         assert_eq!(c.event().await, SessionEvent::Connected, "{what}");
         c.screen_has("welcome").await;
+        c.session.close().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn servers_that_want_a_big_dh_group_connect() {
+    // Not in russh's defaults; `preferred()` adds them.
+    for group in [
+        kex::DH_G15_SHA512,
+        kex::DH_G16_SHA512,
+        kex::DH_G17_SHA512,
+        kex::DH_G18_SHA512,
+    ] {
+        let what = format!("{group:?}");
+        let preferred = Preferred {
+            kex: vec![group].into(),
+            ..Preferred::DEFAULT
+        };
+        let port = start_server_with(Mode::Password, preferred).await;
+        let opts = options(temp_known_hosts());
+        let mut c = connect(port, Some("admin"), &opts);
+        let first = c.event().await;
+        assert!(matches!(first, SessionEvent::HostKey(_)), "{what}: {first:?}");
+        c.reply(PromptReply::HostKey(HostKeyDecision::AcceptOnce));
+        assert!(matches!(c.event().await, SessionEvent::Auth(_)), "{what}");
+        c.password("secret");
+        assert_eq!(c.event().await, SessionEvent::Connected, "{what}");
         c.session.close().unwrap();
     }
 }

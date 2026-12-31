@@ -328,13 +328,12 @@ impl server::Handler for Ssh {
 }
 
 async fn start_server(root: PathBuf) -> u16 {
-    let config = Arc::new(server::Config {
-        keys: vec![PrivateKey::from_openssh(HOST_KEY).unwrap()],
-        methods: MethodSet::from(&[MethodKind::Password][..]),
-        auth_rejection_time: Duration::from_millis(5),
-        auth_rejection_time_initial: Some(Duration::ZERO),
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![PrivateKey::from_openssh(HOST_KEY).unwrap()];
+    config.methods = MethodSet::from(&[MethodKind::Password][..]);
+    config.auth_rejection_time = Duration::from_millis(5);
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {

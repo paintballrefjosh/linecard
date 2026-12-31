@@ -18,7 +18,7 @@ version = "0.5.7"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/paintballrefjosh/linecard"
-rust-version = "1.89"  # russh
+rust-version = "1.94"  # IronRDP
 
 [workspace.dependencies]
 linecard-core-model = { path = "crates/core-model" }
@@ -48,5 +48,5 @@ split-debuginfo = "packed"
 strip = "none"
 
 [patch.crates-io]
-ironrdp-rdpdr = { path = "vendor/ironrdp-rdpdr" }
+ironrdp-pdu = { path = "vendor/ironrdp-pdu" }
 ironrdp-rdpdr-native = { path = "vendor/ironrdp-rdpdr-native" }

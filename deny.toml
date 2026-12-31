@@ -11,9 +11,6 @@ ignore = [
     { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill: unmaintained, via IronRDP" },
     # IronRDP -> sspi -> async-dnssd -> pin-utils. Unmaintained, no vulnerability; waiting on IronRDP.
     { id = "RUSTSEC-2026-0441", reason = "pin-utils: unmaintained, via IronRDP" },
-    # IronRDP -> picky -> rsa (CredSSP). Timing side channel on RSA private-key use over the network;
-    # no fixed release exists. Linecard only runs the client side of a login the user started.
-    { id = "RUSTSEC-2023-0071", reason = "rsa Marvin attack: no fix upstream, via IronRDP" },
     # tauri-plugin-opener and -single-instance (Linux D-Bus). Unmaintained notices only.
     { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained, via Tauri plugins (Linux)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained, via Tauri plugins (Linux)" },
@@ -21,6 +18,11 @@ ignore = [
     # chrono: Linecard (log timestamps) and russh-sftp (file times). Unmaintained notice only, no
     # vulnerability and no successor release; ours can move to another crate, russh-sftp's can't.
     { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, used directly and via russh-sftp" },
+    # zbus 4.4 via keyring 3 (Linux). A D-Bus peer can stall the connection (denial of service);
+    # no fixed 4.x. Goes with keyring 4. The zbus 5 used by Tauri is on a fixed release.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 4.4 denial of service: no fixed 4.x, via keyring 3 (Linux)" },
+    { id = "RUSTSEC-2026-0740", reason = "zbus 4.4 denial of service: no fixed 4.x, via keyring 3 (Linux)" },
+    { id = "RUSTSEC-2026-0741", reason = "zvariant 4 denial of service: no fixed 4.x, via keyring 3 (Linux)" },
 ]
 
 [licenses]

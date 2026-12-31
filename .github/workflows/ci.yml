@@ -187,6 +187,9 @@ jobs:
         run: |
           docker tag linecard-relay:ci ghcr.io/paintballrefjosh/linecard-relay:ci
           printf 'RELAY_DOMAIN=:80\nRELAY_VERSION=ci\n' > .env
+          # The runner's own proxy holds 443 on 127.0.0.2, so publishing on every address can fail.
+          printf 'services:\n  caddy:\n    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]\n' > compose.ci.yaml
+          export COMPOSE_FILE=compose.yaml:compose.ci.yaml
           docker compose config -q
           docker pull caddy:2
           docker compose up -d --pull never
