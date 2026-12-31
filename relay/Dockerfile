@@ -13,7 +13,7 @@
 # Dependencies build in their own layer (cargo-chef), so a code change only
 # rebuilds the relay itself.
 
-FROM lukemathwalker/cargo-chef:latest-rust-1-alpine@sha256:315132933502dc191eeb673883ed3d8ea89828d03f614c60b4fd7c1044c24620 AS chef
+FROM lukemathwalker/cargo-chef:latest-rust-1-alpine@sha256:efb07d69acd25ca09e810564f4c402d4383683337e95685c49ae118626995d8e AS chef
 # musl-dev and a C compiler: SQLite is compiled in (rusqlite "bundled").
 RUN apk add --no-cache musl-dev gcc
 WORKDIR /src
