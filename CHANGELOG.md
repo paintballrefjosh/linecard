@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security: the SSH and RDP libraries are updated.** This moves to `rsa` 0.10.0, which fixes a timing attack on RSA keys (RUSTSEC-2023-0071). It also updates `zbus` 5 on Linux (RUSTSEC-2026-0724, -0740 and -0741). Building Linecard now needs Rust 1.94.
 - **Jump to bottom.** Scroll back in a terminal and a button appears at the bottom center; click it to return to the latest output.
 - **Fixed: the terminal's scrollbar was invisible.** Since v0.5.7 the scrollbar's handle had no color of its own. It is back, and easier to see than before.
 

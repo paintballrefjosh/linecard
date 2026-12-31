@@ -64,17 +64,26 @@ id = "RUSTSEC-2023-0089"
 ignoreUntil = 2027-06-30
 reason = "atomic-polyfill is unmaintained (no vulnerability); comes with heapless 0.7 via IronRDP."
 
-# ---- rsa 0.10.0-rc.18 via IronRDP (picky) and russh -------------------------
-# Both pin rsa = "=0.10.0-rc.18" (picky 7.0.0-rc.26, required exactly by
-# ironrdp-connector 0.12; and russh 0.65), so the 0.10.0 release can't be used
-# until both move. The Marvin attack needs an attacker to time many RSA
-# private-key operations; Linecard only signs its own logins (SSH key auth,
-# RDP CredSSP) that the user started, and never decrypts for others.
+# ---- zbus 4.4 via keyring 3 --------------------------------------------------
+# A peer on the D-Bus session bus can send a message that stops zbus reading
+# from the connection. There is no fixed 4.x release; keyring 3 needs zbus 4, so
+# this goes when we move to keyring 4. Linux only: saved passwords could stop
+# responding until Linecard restarts.
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2023-0071"
-ignoreUntil = 2027-06-30
-reason = "rsa Marvin timing attack; rsa pinned to 0.10.0-rc.18 by IronRDP (picky) and russh. Linecard only signs logins the user starts; not a decryption oracle."
+id = "RUSTSEC-2026-0724"
+ignoreUntil = 2027-03-31
+reason = "zbus 4.4 denial of service; no fixed 4.x, via keyring 3 (Linux). The zbus 5 copy is fixed."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0740"
+ignoreUntil = 2027-03-31
+reason = "zbus 4.4 denial of service; no fixed 4.x, via keyring 3 (Linux). The zbus 5 copy is fixed."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0741"
+ignoreUntil = 2027-03-31
+reason = "zvariant 4 denial of service; no fixed 4.x, via keyring 3 (Linux). The zvariant 5 copy is fixed."
 
 # ---- Unmaintained notices (no vulnerability) --------------------------------
 

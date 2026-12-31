@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.94"
 name = "ironrdp-rdpdr-native"
-version = "0.9.0"
+version = "0.10.0"
 authors = [
     "Devolutions Inc. <infos@devolutions.net>",
     "Teleport <goteleport.com>",
@@ -39,10 +39,17 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/Devolutions/IronRDP"
 resolver = "2"
 
+[package.metadata.release]
+no-verify = true
+
 [lib]
 name = "ironrdp_rdpdr_native"
 path = "src/lib.rs"
 doctest = false
+
+[[test]]
+name = "easy_print"
+path = "tests/easy_print.rs"
 
 [[test]]
 name = "nix_backend"
@@ -53,16 +60,16 @@ name = "windows_backend"
 path = "tests/windows_backend.rs"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies.ironrdp-core]
-version = "0.3"
+version = "0.3.1"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies.ironrdp-pdu]
-version = "0.11"
+version = "0.12.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies.ironrdp-rdpdr]
-version = "0.9"
+version = "0.10.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies.ironrdp-svc]
-version = "0.10"
+version = "0.11.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies.nix]
 version = "0.31"
@@ -81,16 +88,22 @@ features = ["log"]
 version = "0.26"
 
 [target."cfg(windows)".dependencies.ironrdp-core]
-version = "0.3"
+version = "0.3.1"
 
 [target."cfg(windows)".dependencies.ironrdp-pdu]
-version = "0.11"
+version = "0.12.0"
 
 [target."cfg(windows)".dependencies.ironrdp-rdpdr]
-version = "0.9"
+version = "0.10.0"
+
+[target."cfg(windows)".dependencies.ironrdp-rdpexps]
+version = "0.1.0"
+
+[target."cfg(windows)".dependencies.ironrdp-str]
+version = "0.2.2"
 
 [target."cfg(windows)".dependencies.ironrdp-svc]
-version = "0.10"
+version = "0.11.0"
 
 [target."cfg(windows)".dependencies.tracing]
 version = "0.1"
@@ -106,10 +119,15 @@ features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Printing",
+    "Win32_Graphics_Printing_PrintTicket",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_Storage_Xps_Printing",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
@@ -117,6 +135,9 @@ features = [
     "Win32_UI_WindowsAndMessaging",
     "Wdk_System_IO",
 ]
+
+[target."cfg(windows)".dev-dependencies.proptest]
+version = "1.4"
 
 [target."cfg(windows)".dev-dependencies.windows]
 version = "0.62"

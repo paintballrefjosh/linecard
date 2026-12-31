@@ -443,6 +443,8 @@ fn split_user(user: &str) -> (String, Option<String>) {
     (user.to_string(), None)
 }
 
+// `enable_audio_playback` is deprecated but still a required field.
+#[allow(deprecated)]
 fn connector_config(user: &str, password: &str, width: u16, height: u16) -> ironrdp_connector::Config {
     let (username, domain) = split_user(user);
     ironrdp_connector::Config {
@@ -477,6 +479,7 @@ fn connector_config(user: &str, password: &str, width: u16, height: u16) -> iron
             color_depth: 32,
             lossy_compression: true,
             codecs: client_codecs_capabilities(&[]).unwrap_or_default(),
+            drawing_orders: false,
         }),
         client_build: 0,
         client_name: "Linecard".into(),
@@ -487,6 +490,10 @@ fn connector_config(user: &str, password: &str, width: u16, height: u16) -> iron
         enable_server_pointer: true,
         autologon: false,
         enable_audio_playback: true,
+        audio_playback_mode: None,
+        redirect_multiple_audio_devices: false,
+        rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
+        dynamic_time_zone: None,
         request_data: None,
         pointer_software_rendering: false,
         multitransport_flags: None,
